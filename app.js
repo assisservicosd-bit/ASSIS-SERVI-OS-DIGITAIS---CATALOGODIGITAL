@@ -359,7 +359,7 @@
     clearTimeout(toastTimer);
     toastTimer=setTimeout(()=>element.classList.remove('show'),2300);
   }
-  let detailImages=[];let detailImageIndex=0;let featuredSlideTimer=0;let featuredSlideIndex=0;let featuredSlideSignature='';let dishSlideTimer=0;
+  let detailImages=[];let detailImageIndex=0;let detailSlideTimer=0;let featuredSlideTimer=0;let featuredSlideIndex=0;let featuredSlideSignature='';let dishSlideTimer=0;
   function dishImages(dish){return [...new Set([...(Array.isArray(dish.images)?dish.images:[]),dish.image].filter(Boolean))].slice(0,5);}
   const driveImageCache=new Map(),driveImagePending=new Set(),driveImageFailures=new Map(),driveImageQueue=[];
   const drivePhotoPlaceholder='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80"><rect width="120" height="80" fill="#e8e4d9"/><path d="M35 55l17-19 11 12 9-10 14 17z" fill="#c6c0b3"/><circle cx="72" cy="27" r="6" fill="#c6c0b3"/></svg>');
@@ -539,8 +539,8 @@
         <div class="food-bottom"><strong class="food-price">${money(dish.price)}</strong><span class="food-more" aria-hidden="true">+</span></div></div>
       </article>`;
     }).join(''):`<div class="empty-state"><b>${query?'Nenhum resultado encontrado':'Novidades em breve'}</b>${query?'Tente buscar outro produto ou serviço.':'Ainda não há itens nesta categoria.'}</div>`;
-  }
     dishSlideTimer=setInterval(()=>{for(const dish of filtered){const images=dishImages(dish);if(images.length<2)continue;const card=document.querySelector(`#foodGrid [data-food="${CSS.escape(dish.id)}"]`);const photo=card?.querySelector('.food-photo');if(!photo)continue;const next=(Number(card.dataset.slideIndex||0)+1)%images.length;card.dataset.slideIndex=String(next);setDishImage(photo,images[next]);}},3500);
+  }
   function dishCreatedAt(dish){
     const saved=Number(dish.createdAt);
     if(Number.isFinite(saved)&&saved>0)return saved;
@@ -707,8 +707,7 @@
     if(showSpecial)renderSpecialHours();
   }));
   function renderBusinessHours(){const badge=$('#openBadge');const now=new Date();const dateKey=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;const special=hoursForDay(now);const openTime=special.openTime;const closeTime=special.closeTime;const isOpen=isBusinessOpen(now);if(special?.closed){badge.innerHTML='<i></i> Fechado hoje';}else if(!openTime||!closeTime){badge.innerHTML=`<i></i> Horário não informado`;}else{badge.innerHTML=`<i></i> ${isOpen?'Aberto agora':'Fechado'} · ${openTime} às ${closeTime}${special.special?' · especial':''}`;}badge.classList.toggle('closed',!isOpen);const addButton=$('#addToCart');const selected=dishes.find(item=>item.id===selectedDishId);const usesDishSchedule=isSpecialCategory(selected?.category);const available=usesDishSchedule?isDishAvailable(selected):isOpen;addButton.disabled=!available;addButton.setAttribute('aria-disabled',String(!available));addButton.classList.toggle('closed-hours',!available);if(available){addButton.innerHTML='Enviar para o carrinho <span>＋</span>';addButton.removeAttribute('aria-label');}else{const next=usesDishSchedule?null:nextBusinessOpening(now);if(next){const seconds=Math.max(0,Math.floor((next-now)/1000));const hours=Math.floor(seconds/3600);const minutes=Math.floor((seconds%3600)/60);const remaining=seconds%60;const clock=`${String(hours).padStart(2,'0')}:${String(minutes).padStart(2,'0')}:${String(remaining).padStart(2,'0')}`;addButton.innerHTML=`Enviar para o carrinho <span class="closed-countdown">◷ ${clock}</span>`;addButton.setAttribute('aria-label',`Enviar para o carrinho indisponível. Abre em ${clock}`);}else{addButton.innerHTML=`Enviar para o carrinho <span class="closed-countdown">◷ ${usesDishSchedule?'Fora do período':'Horário indisponível'}</span>`;addButton.setAttribute('aria-label',usesDishSchedule?'Enviar para o carrinho indisponível. Fora do período programado':'Enviar para o carrinho indisponível. Horário de abertura não informado');}}}
-  function updateDetailGallery(){const image=$('#detailImage');setDishImage(image,detailImages[detailImageIndex]);$('#detailImageCount').textContent=`${detailImageIndex+1} / ${detailImages.length}`;$('#detailImageCount').hidden=detailImages.length<2;$('#detailPrevious').hidden=detailImages.length<2;$('#detailNext').hidden=detailImages.length<2;}
-  $('#detailPrevious').addEventListener('click',()=>{detailImageIndex=(detailImageIndex+detailImages.length-1)%detailImages.length;updateDetailGallery();});$('#detailNext').addEventListener('click',()=>{detailImageIndex=(detailImageIndex+1)%detailImages.length;updateDetailGallery();});
+  function updateDetailGallery(){const image=$('#detailImage');setDishImage(image,detailImages[detailImageIndex]);$('#detailImageCount').textContent=`${detailImageIndex+1} / ${detailImages.length}`;$('#detailImageCount').hidden=detailImages.length<2;}
     const readDescriptionButton=$('#readDescription');
   let descriptionUtterance=null;
   let speechVoicesPromise=null;
@@ -766,13 +765,14 @@
     });
   }
   readDescriptionButton.addEventListener('click',startDescriptionSpeech);
-  $('#foodDialog').addEventListener('close',stopDescriptionSpeech);
+  $('#foodDialog').addEventListener('close',()=>{clearInterval(detailSlideTimer);detailSlideTimer=0;stopDescriptionSpeech();});
   function showDish(id){
     const dish=dishes.find(item=>item.id===id);
     if(!dish)return;
     stopDescriptionSpeech();
     detailImages=dishImages(dish);
     detailImageIndex=0;
+    clearInterval(detailSlideTimer);
     prioritizeDishImage(detailImages[0]);
     $('#detailImage').alt=dish.name;
     updateDetailGallery();
@@ -813,6 +813,7 @@
         order.textContent='';
       }
       $('#foodDialog').showModal();
+    if(detailImages.length>1)detailSlideTimer=setInterval(()=>{if(!$('#foodDialog').open)return;detailImageIndex=(detailImageIndex+1)%detailImages.length;updateDetailGallery();},3500);
       return;
     }
     const phone=String(business.whatsapp||'').replace(/\D/g,'');
@@ -831,6 +832,7 @@
     }
     renderBusinessHours();
     $('#foodDialog').showModal();
+    if(detailImages.length>1)detailSlideTimer=setInterval(()=>{if(!$('#foodDialog').open)return;detailImageIndex=(detailImageIndex+1)%detailImages.length;updateDetailGallery();},3500);
   }
   $('#whatsappOrder').addEventListener('click',event=>{
     const order=event.currentTarget;
