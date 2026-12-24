@@ -1,0 +1,595 @@
+const CHUNK_SIZE = 45000;
+const DRIVE_FOLDER_PROPERTY = 'CATALOG_DRIVE_FOLDER_ID';
+const WHATSAPP_COVER_PROPERTY = 'WHATSAPP_COVER_FILE_ID';
+
+function githubCoverConfigured() {
+  const props = PropertiesService.getScriptProperties();
+  return Boolean(props.getProperty('GITHUB_REPOSITORY') && props.getProperty('GITHUB_TOKEN'));
+}
+
+function githubCoverSettings() {
+  const props = PropertiesService.getScriptProperties();
+  const repo = String(props.getProperty('GITHUB_REPOSITORY') || '').trim();
+  const token = String(props.getProperty('GITHUB_TOKEN') || '').trim();
+  const branch = String(props.getProperty('GITHUB_BRANCH') || 'main').trim();
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) || !token || !branch) {
+    throw new Error('Configure GITHUB_REPOSITORY e GITHUB_TOKEN nas propriedades do projeto.');
+  }
+  const parts = repo.split('/');
+  const defaultUrl = 'https://' + parts[0] + '.github.io/' +
+    (parts[1].toLowerCase() === (parts[0] + '.github.io').toLowerCase() ? '' : parts[1] + '/');
+  const pagesUrl = String(props.getProperty('GITHUB_PAGES_URL') || defaultUrl).replace(/\/+$/, '') + '/';
+  if (!/^https:\/\/[^\s"<>]+\/$/.test(pagesUrl)) throw new Error('Endereco do GitHub Pages invalido.');
+  return { repo: repo, token: token, branch: branch, pagesUrl: pagesUrl };
+}
+
+function githubCoverRequest(settings, path, method, body) {
+  const options = {
+    method: method || 'get',
+    headers: { Authorization: 'Bearer ' + settings.token, Accept: 'application/vnd.github+json' },
+    muteHttpExceptions: true
+  };
+  if (body) {
+    options.contentType = 'application/json';
+    options.payload = JSON.stringify(body);
+  }
+  const response = UrlFetchApp.fetch('https://api.github.com/repos/' + settings.repo + '/contents/' + path, options);
+  const code = response.getResponseCode();
+  let data = {};
+  try { data = JSON.parse(response.getContentText()); } catch (error) {}
+  return { code: code, data: data };
+}
+
+function replaceCoverMeta(html, property, value) {
+  const pattern = new RegExp('<meta\\b[^>]*\\bproperty=["\']' + property + '["\'][^>]*>', 'g');
+  let found = false;
+  const escaped = value.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  const result = html.replace(pattern, function(tag) {
+    found = true;
+    return tag.replace(/content=["'][^"']*["']/, 'content="' + escaped + '"');
+  });
+  if (!found) throw new Error('Tag ' + property + ' ausente no index.html do repositorio.');
+  return result;
+}
+
+function coverDigest(bytes) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes)
+    .map(byte => ('0' + (byte & 255).toString(16)).slice(-2)).join('');
+}
+
+// Execute uma vez no editor do Apps Script depois de configurar as propriedades.
+function initializeGitHubCoverPublishing() {
+  githubCoverSettings();
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty(WHATSAPP_COVER_PROPERTY);
+  if (!props.getProperty('DRIVE_MANAGER_KEY') || !id) {
+    throw new Error('Inicialize a chave de gerenciamento e salve uma capa no painel primeiro.');
+  }
+  props.setProperty('GITHUB_COVER_APPROVED_DIGEST', coverDigest(DriveApp.getFileById(id).getBlob().getBytes()));
+  const handler = 'publishWhatsAppCoverToGitHub';
+  const exists = ScriptApp.getProjectTriggers().some(trigger => trigger.getHandlerFunction() === handler);
+  if (!exists) ScriptApp.newTrigger(handler).timeBased().everyMinutes(5).create();
+  publishWhatsAppCoverToGitHub();
+}
+
+// Verifica periodicamente a capa do Drive e publica uma copia no GitHub Pages.
+function publishWhatsAppCoverToGitHub() {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  const props = PropertiesService.getScriptProperties();
+  try {
+    const settings = githubCoverSettings();
+    const id = props.getProperty(WHATSAPP_COVER_PROPERTY);
+    if (!id) throw new Error('Salve uma capa no painel primeiro.');
+    const bytes = DriveApp.getFileById(id).getBlob().getBytes();
+    const digest = coverDigest(bytes);
+    if (digest !== props.getProperty('GITHUB_COVER_APPROVED_DIGEST')) return;
+    const version = settings.repo + ':' + settings.branch + ':' + settings.pagesUrl + ':' + digest;
+    if (props.getProperty('GITHUB_COVER_VERSION') === version) return;
+    const filename = 'capa-compartilhamento-' + digest.slice(0, 20) + '.jpg';
+    const index = githubCoverRequest(settings, 'index.html?ref=' + encodeURIComponent(settings.branch));
+    if (index.code !== 200 || !index.data.content || !index.data.sha) {
+      throw new Error('Nao foi possivel ler index.html no GitHub. HTTP ' + index.code);
+    }
+    let html = Utilities.newBlob(Utilities.base64Decode(index.data.content.replace(/\s/g, ''))).getDataAsString('UTF-8');
+    html = replaceCoverMeta(html, 'og:image', settings.pagesUrl + filename);
+    html = replaceCoverMeta(html, 'og:image:secure_url', settings.pagesUrl + filename);
+    html = replaceCoverMeta(html, 'og:url', settings.pagesUrl + '?capa=' + digest.slice(0, 16));
+    const existing = githubCoverRequest(settings, filename + '?ref=' + encodeURIComponent(settings.branch));
+    if (existing.code === 404) {
+      const upload = githubCoverRequest(settings, filename, 'put', {
+        message: 'Publicar capa de compartilhamento', branch: settings.branch, content: Utilities.base64Encode(bytes)
+      });
+      if (upload.code !== 201 && upload.code !== 200) throw new Error('Falha ao publicar imagem. HTTP ' + upload.code);
+    } else if (existing.code !== 200) {
+      throw new Error('Falha ao consultar a imagem. HTTP ' + existing.code);
+    }
+    const updated = githubCoverRequest(settings, 'index.html', 'put', {
+      message: 'Atualizar previa da capa', branch: settings.branch, sha: index.data.sha,
+      content: Utilities.base64Encode(Utilities.newBlob(html, 'text/html', 'index.html').getBytes())
+    });
+    if (updated.code !== 200 && updated.code !== 201) throw new Error('Falha ao atualizar index.html. HTTP ' + updated.code);
+    props.setProperty('GITHUB_COVER_VERSION', version);
+    props.setProperty('GITHUB_COVER_STATUS', 'Publicado no repositorio em ' + new Date().toISOString());
+  } catch (error) {
+    props.setProperty('GITHUB_COVER_STATUS', String(error.message || error).slice(0, 250));
+    throw error;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function saveWhatsAppCover(data) {
+  const match = String(data || '').match(/^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/);
+  if (!match || match[1].length > 6000000) throw new Error('Imagem invalida ou muito grande.');
+  const bytes = Utilities.base64Decode(match[1]);
+  const properties = PropertiesService.getScriptProperties();
+  let id = properties.getProperty(WHATSAPP_COVER_PROPERTY);
+  let file;
+  if (id) {
+    file = DriveApp.getFileById(id);
+    const response = UrlFetchApp.fetch('https://www.googleapis.com/upload/drive/v3/files/' + encodeURIComponent(id) + '?uploadType=media', {
+      method: 'patch',
+      contentType: 'image/jpeg',
+      payload: bytes,
+      headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+      muteHttpExceptions: true
+    });
+    if (response.getResponseCode() < 200 || response.getResponseCode() >= 300) {
+      throw new Error('Nao foi possivel atualizar a capa. Confira se a API Google Drive esta habilitada no projeto Apps Script.');
+    }
+  } else {
+    file = catalogDriveFolder(true).createFile(Utilities.newBlob(bytes, 'image/jpeg', 'Capa WhatsApp.jpg'));
+    id = file.getId();
+    properties.setProperty(WHATSAPP_COVER_PROPERTY, id);
+  }
+  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  const resourceKey = file.getResourceKey();
+  return 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(id) + '&sz=w1200' +
+    (resourceKey ? '&resourcekey=' + encodeURIComponent(resourceKey) : '');
+}
+
+function jsonOutput(value) {
+  return ContentService.createTextOutput(JSON.stringify(value)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function catalogDriveFolder(create) {
+  const properties = PropertiesService.getScriptProperties();
+  const id = properties.getProperty(DRIVE_FOLDER_PROPERTY);
+  if (id) return DriveApp.getFolderById(id);
+  if (!create) return null;
+  const folder = DriveApp.createFolder('Fotos do catalogo');
+  properties.setProperty(DRIVE_FOLDER_PROPERTY, folder.getId());
+  return folder;
+}
+
+// Execute uma vez no editor para autorizar o acesso ao Drive.
+function authorizeCatalogDrive() {
+  const folder = catalogDriveFolder(true);
+  return folder.getId();
+}
+
+function storeCatalogImage(value, folder, converted) {
+  if (typeof value !== 'string' || !value.startsWith('data:image/')) return value;
+  if (converted[value]) return converted[value];
+  const match = value.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+  if (!match) throw new Error('Formato de imagem nao suportado');
+  const bytes = Utilities.base64Decode(match[2]);
+  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes);
+  const name = digest.map(byte => ('0' + (byte & 255).toString(16)).slice(-2)).join('');
+  const existing = folder.getFilesByName(name);
+  const file = existing.hasNext() ? existing.next() : folder.createFile(Utilities.newBlob(bytes, match[1], name));
+  const ref = 'drive:' + file.getId();
+  converted[value] = ref;
+  return ref;
+}
+
+function storeCatalogImages(dishes) {
+  const converted = {};
+  let destinations;
+  function convert(value) {
+    if (typeof value !== 'string' || !value.startsWith('data:image/')) return value;
+    if (converted[value]) return converted[value];
+    if (!destinations) destinations = driveDestinationsForUpload();
+    for (const account of destinations) {
+      if (!account.available) continue;
+      const bytes = Math.ceil(value.length * 0.75);
+      if (account.remaining !== null && account.remaining < bytes + 10485760) continue;
+      try {
+        if (account.id === 'primary') {
+          converted[value] = storeCatalogImage(value, catalogDriveFolder(true), converted);
+        } else {
+          const result = driveWorkerCall(account, { action: 'put', data: value });
+          converted[value] = 'drive:' + account.id + ':' + result.fileId;
+        }
+        if (account.remaining !== null) account.remaining -= bytes;
+        return converted[value];
+      } catch (error) { account.available = false; }
+    }
+    throw new Error('Nenhuma conta Google Drive conectada tem espaco disponivel.');
+  }
+  return dishes.map(dish => ({
+    ...dish,
+    image: convert(dish.image),
+    ...(Array.isArray(dish.images) ? { images: dish.images.map(convert) } : {})
+  }));
+}
+
+function initializeDriveManager() {
+  const props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('DRIVE_MANAGER_KEY')) props.setProperty('DRIVE_MANAGER_KEY', Utilities.getUuid() + Utilities.getUuid());
+  console.log('Chave de gerenciamento: ' + props.getProperty('DRIVE_MANAGER_KEY'));
+}
+
+function driveRegistry() {
+  const raw = PropertiesService.getScriptProperties().getProperty('DRIVE_ACCOUNT_REGISTRY');
+  return raw ? JSON.parse(raw) : { accounts: [], preferred: 'primary', primaryEnabled: true };
+}
+
+function validDriveWorkerUrl(url) {
+  return /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url || '');
+}
+
+function driveWorkerCall(account, body) {
+  if (!validDriveWorkerUrl(account.url) || !account.key) throw new Error('Conexao invalida.');
+  let result;
+  try {
+    const response = UrlFetchApp.fetch(account.url, {
+      method: 'post', contentType: 'text/plain;charset=utf-8',
+      payload: JSON.stringify({ ...body, key: account.key }), muteHttpExceptions: true
+    });
+    result = JSON.parse(response.getContentText());
+  } catch (error) { throw new Error('Conta adicional indisponivel.'); }
+  if (!result.ok) throw new Error(result.error || 'Conta adicional indisponivel.');
+  return result;
+}
+
+function driveCapacity(id, name, enabled, limit, used) {
+  const total = Number(limit), occupied = Number(used);
+  return {
+    id, name, enabled, available: true,
+    limit: Number.isFinite(total) && total > 0 ? total : null,
+    used: Number.isFinite(occupied) && occupied >= 0 ? occupied : 0,
+    remaining: Number.isFinite(total) && total > 0 ? Math.max(0, total - occupied) : null
+  };
+}
+
+function driveAccountList() {
+  const registry = driveRegistry();
+  let primary;
+  try { primary = driveCapacity('primary', 'Drive principal', registry.primaryEnabled !== false, DriveApp.getStorageLimit(), DriveApp.getStorageUsed()); }
+  catch (error) { primary = { id: 'primary', name: 'Drive principal', enabled: registry.primaryEnabled !== false, available: false, limit: null, used: null, remaining: null }; }
+  const accounts = [primary];
+  for (const account of registry.accounts) {
+    try {
+      const info = driveWorkerCall(account, { action: 'info' });
+      accounts.push(driveCapacity(account.id, account.name, account.enabled !== false, info.limit, info.used));
+    } catch (error) {
+      accounts.push({ id: account.id, name: account.name, enabled: account.enabled !== false, available: false, limit: null, used: null, remaining: null });
+    }
+  }
+  return { accounts, preferred: registry.preferred || '' };
+}
+
+function driveDestinationsForUpload() {
+  const registry = driveRegistry();
+  const info = driveAccountList();
+  return info.accounts.filter(account => account.enabled && account.available)
+    .sort((a, b) => Number(b.id === info.preferred) - Number(a.id === info.preferred))
+    .map(account => ({ ...account, ...(registry.accounts.find(item => item.id === account.id) || {}) }));
+}
+
+function manageDriveAccount(payload) {
+  const props = PropertiesService.getScriptProperties();
+  const manager = props.getProperty('DRIVE_MANAGER_KEY');
+  if (!manager || payload.managerKey !== manager) throw new Error('Chave de gerenciamento invalida.');
+  const registry = driveRegistry();
+  if (payload.operation === 'add') {
+    const name = String(payload.name || '').trim().slice(0, 60);
+    const url = String(payload.url || '').trim();
+    const key = String(payload.workerKey || '').trim();
+    if (!name || !validDriveWorkerUrl(url) || !key) throw new Error('Informe nome, URL publicada e chave da conta.');
+    driveWorkerCall({ url, key }, { action: 'info' });
+    const existing = registry.accounts.find(account => account.url === url);
+    if (existing) { existing.name = name; existing.key = key; existing.enabled = true; }
+    else registry.accounts.push({ id: Utilities.getUuid(), name, url, key, enabled: true });
+  } else if (payload.operation === 'prefer') {
+    const id = String(payload.accountId || '');
+    const account = registry.accounts.find(item => item.id === id);
+    if (id !== 'primary' && !account) throw new Error('Conta nao encontrada.');
+    if (id === 'primary') registry.primaryEnabled = true; else account.enabled = true;
+    registry.preferred = id;
+  } else if (payload.operation === 'toggle') {
+    const id = String(payload.accountId || '');
+    if (id === 'primary') registry.primaryEnabled = registry.primaryEnabled === false;
+    else {
+      const account = registry.accounts.find(item => item.id === id);
+      if (!account) throw new Error('Conta nao encontrada.');
+      account.enabled = account.enabled === false;
+    }
+    const changedAccountEnabled = id === 'primary' ? registry.primaryEnabled : registry.accounts.find(account => account.id === id).enabled !== false;
+    if (!changedAccountEnabled && registry.preferred === id) {
+      registry.preferred = registry.accounts.find(account => account.id !== id && account.enabled !== false)?.id || (registry.primaryEnabled && id !== 'primary' ? 'primary' : '');
+    } else if (changedAccountEnabled && !registry.preferred) registry.preferred = id;
+  } else throw new Error('Operacao desconhecida.');
+  props.setProperty('DRIVE_ACCOUNT_REGISTRY', JSON.stringify(registry));
+  return { ok: true };
+}
+
+function catalogImageResponse(id) {
+  if (typeof id === 'string' && id.includes(':')) {
+    const [accountId, fileId, extra] = id.split(':');
+    if (extra || !/^[A-Za-z0-9_-]+$/.test(fileId || '')) throw new Error('Identificador invalido');
+    const account = driveRegistry().accounts.find(item => item.id === accountId);
+    if (!account) throw new Error('Conta indisponivel');
+    return { data: driveWorkerCall(account, { action: 'get', fileId }).data };
+  }
+  if (!/^[A-Za-z0-9_-]+$/.test(id || '')) throw new Error('Identificador invalido');
+  const folder = catalogDriveFolder(false);
+  if (!folder) throw new Error('Pasta de fotos indisponivel');
+  const file = DriveApp.getFileById(id);
+  const parents = file.getParents();
+  let belongs = false;
+  while (parents.hasNext()) if (parents.next().getId() === folder.getId()) belongs = true;
+  if (!belongs || !file.getMimeType().startsWith('image/')) throw new Error('Foto indisponivel');
+  const blob = file.getBlob();
+  return { data: 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes()) };
+}
+
+function catalogImagesResponse() {
+  const images = [];
+  const folder = catalogDriveFolder(false);
+  if (folder) {
+    const files = folder.getFiles();
+    while (files.hasNext()) {
+      const file = files.next();
+      if (file.getMimeType().startsWith('image/')) images.push({ fileId: file.getId(), name: file.getName() });
+    }
+  }
+  const registry = driveRegistry();
+  for (const account of registry.accounts) {
+    if (account.enabled === false) continue;
+    try {
+      const result = driveWorkerCall(account, { action: 'list' });
+      (result.images || []).forEach(image => {
+        if (/^[A-Za-z0-9_-]+$/.test(image.fileId || '')) {
+          images.push({ fileId: account.id + ':' + image.fileId, name: image.name || 'Foto do Drive adicional' });
+        }
+      });
+    } catch (error) { /* A indisponibilidade de uma conta extra não bloqueia a pasta principal. */ }
+  }
+  return { images: images };
+}
+
+function resetCatalogSystem(payload) {
+  const props = PropertiesService.getScriptProperties();
+  const managerKey = props.getProperty('DRIVE_MANAGER_KEY');
+  if (!managerKey || payload.managerKey !== managerKey) throw new Error('Chave de gerenciamento do Google Drive invalida.');
+  if (githubCoverConfigured()) {
+    try {
+      const settings = githubCoverSettings();
+      const index = githubCoverRequest(settings, 'index.html?ref=' + encodeURIComponent(settings.branch));
+      if (index.code === 200 && index.data.content && index.data.sha) {
+        let html = Utilities.newBlob(Utilities.base64Decode(index.data.content.replace(/\s/g, ''))).getDataAsString('UTF-8');
+        html = replaceCoverMeta(html, 'og:image', settings.pagesUrl + 'capa-compartilhamento.jpg');
+        html = replaceCoverMeta(html, 'og:image:secure_url', settings.pagesUrl + 'capa-compartilhamento.jpg');
+        html = replaceCoverMeta(html, 'og:url', settings.pagesUrl);
+        githubCoverRequest(settings, 'index.html', 'put', {
+          message: 'Restaurar previa padrao ao zerar catalogo', branch: settings.branch, sha: index.data.sha,
+          content: Utilities.base64Encode(Utilities.newBlob(html, 'text/html', 'index.html').getBytes())
+        });
+      }
+    } catch (error) { console.error('Nao foi possivel restaurar a previa padrao no GitHub: ' + error.message); }
+  }
+  const registry = driveRegistry();
+  for (const account of registry.accounts) {
+    try { driveWorkerCall(account, { action: 'reset' }); }
+    catch (error) { throw new Error('Nao foi possivel limpar a conta adicional "' + String(account.name || '').slice(0, 60) + '".'); }
+  }
+  const folder = catalogDriveFolder(false);
+  if (folder) {
+    const files = folder.getFiles();
+    while (files.hasNext()) files.next().setTrashed(true);
+  }
+  writeChunkedData(getOrCreateSheet(SpreadsheetApp.getActiveSpreadsheet(), 'Pratos'), '[]');
+  const resetAt = Date.now();
+  writeChunkedData(getOrCreateSheet(SpreadsheetApp.getActiveSpreadsheet(), 'Configuracoes'), JSON.stringify({ resetAt: resetAt }));
+  props.setProperty('DRIVE_ACCOUNT_REGISTRY', JSON.stringify({ accounts: [], preferred: '', primaryEnabled: false }));
+  props.deleteProperty(DRIVE_FOLDER_PROPERTY);
+  [WHATSAPP_COVER_PROPERTY, 'DRIVE_MANAGER_KEY', 'GITHUB_REPOSITORY', 'GITHUB_TOKEN', 'GITHUB_BRANCH', 'GITHUB_PAGES_URL', 'GITHUB_COVER_APPROVED_DIGEST', 'GITHUB_COVER_VERSION', 'GITHUB_COVER_STATUS']
+    .forEach(key => props.deleteProperty(key));
+  ScriptApp.getProjectTriggers().forEach(trigger => {
+    if (trigger.getHandlerFunction() === 'publishWhatsAppCoverToGitHub') ScriptApp.deleteTrigger(trigger);
+  });
+  return resetAt;
+}
+
+function getOrCreateSheet(ss, name) {
+  let sheet = ss.getSheetByName(name);
+  if (!sheet) sheet = ss.insertSheet(name);
+  return sheet;
+}
+
+function writeChunkedData(sheet, jsonString) {
+  if (!jsonString) { sheet.clearContents(); return; }
+  const rows = [];
+  for (let i = 0; i < jsonString.length; i += CHUNK_SIZE) {
+    rows.push([jsonString.slice(i, i + CHUNK_SIZE)]);
+  }
+  const previousLastRow = sheet.getLastRow();
+  if (rows.length > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), rows.length - sheet.getMaxRows());
+  sheet.getRange(1, 1, rows.length, 1).setValues(rows);
+  if (previousLastRow > rows.length) sheet.getRange(rows.length + 1, 1, previousLastRow - rows.length, 1).clearContent();
+}
+
+function readChunkedData(sheet) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow === 0) return null;
+  const values = sheet.getRange(1, 1, lastRow, 1).getValues();
+  return values.map(row => row[0]).join('');
+}
+
+function currentCatalogResetAt(ss) {
+  const sheet = ss.getSheetByName('Configuracoes');
+  if (!sheet) return 0;
+  const raw = readChunkedData(sheet);
+  if (!raw) return 0;
+  try { return Number(JSON.parse(raw).resetAt) || 0; }
+  catch (error) { return 0; }
+}
+
+function doGet(e) {
+  const params = (e && e.parameter) || {};
+  if (params.action === 'shortenUrl') {
+    const longUrl = String(params.url || '').trim();
+    if (longUrl.length > 2048 || !/^https:\/\/[^\s"'<>]+$/i.test(longUrl)) {
+      return jsonOutput({ error: 'Informe um endereço público válido começando com https://.' });
+    }
+    try {
+      const endpoint = 'https://is.gd/create.php?format=simple&url=' + encodeURIComponent(longUrl);
+      const response = UrlFetchApp.fetch(endpoint, { muteHttpExceptions: true, followRedirects: true });
+      const shortUrl = response.getContentText().trim();
+      if (response.getResponseCode() !== 200 || !/^https:\/\/(?:is\.gd|v\.gd)\/[A-Za-z0-9_]+$/i.test(shortUrl)) {
+        return jsonOutput({ error: shortUrl.slice(0, 250) || 'O serviço de encurtamento não conseguiu criar o link.' });
+      }
+      return jsonOutput({ shortUrl: shortUrl });
+    } catch (error) {
+      return jsonOutput({ error: 'Não foi possível acessar o serviço de encurtamento. Tente novamente.' });
+    }
+  }
+  if (params.action === 'coverPublicationStatus') {
+    return jsonOutput({ configured: githubCoverConfigured(), status: PropertiesService.getScriptProperties().getProperty('GITHUB_COVER_STATUS') || 'Aguardando publicacao.' });
+  }
+  if (params.action === 'driveAccounts') {
+    try { return jsonOutput(driveAccountList()); }
+    catch (error) { return jsonOutput({ error: 'Nao foi possivel consultar as contas.' }); }
+  }
+  if (params.action === 'catalogImage') {
+    try { return jsonOutput(catalogImageResponse(params.fileId)); }
+    catch (error) { return jsonOutput({ error: 'Foto indisponivel' }); }
+  }
+  if (params.action === 'catalogImages') {
+    try { return jsonOutput(catalogImagesResponse()); }
+    catch (error) { return jsonOutput({ images: [], error: 'Nao foi possivel listar as fotos.' }); }
+  }
+  if (params.action === 'catalogStatus') {
+    const key = String(params.revision || '');
+    if (!/^[A-Za-z0-9_-]{1,100}$/.test(key)) return jsonOutput({ status: 'invalid' });
+    const status = CacheService.getScriptCache().get('catalog:' + key);
+    return jsonOutput(status ? JSON.parse(status) : { status: 'pending' });
+  }
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const dishSheet = getOrCreateSheet(ss, 'Pratos');
+  const configSheet = getOrCreateSheet(ss, 'Configuracoes');
+
+  const dishRaw = readChunkedData(dishSheet);
+  const configRaw = readChunkedData(configSheet);
+
+  if (!dishRaw && !configRaw) {
+    return ContentService.createTextOutput(
+      JSON.stringify({ initialized: false, imageStorage: 'drive-v1', driveAccounts: 'v1', whatsappCover: 'v1', githubCoverConfigured: githubCoverConfigured() })
+    ).setMimeType(ContentService.MimeType.JSON);
+  }
+
+  return ContentService.createTextOutput(JSON.stringify({
+    initialized: true,
+    imageStorage: 'drive-v1',
+    driveAccounts: 'v1',
+    whatsappCover: 'v1',
+    githubCoverConfigured: githubCoverConfigured(),
+    dishes: dishRaw ? JSON.parse(dishRaw) : null,
+    business: configRaw ? JSON.parse(configRaw) : null
+  })).setMimeType(ContentService.MimeType.JSON);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function doPost(e) {
+  const lock = LockService.getScriptLock();
+  let catalogRevision = '';
+  try {
+    lock.waitLock(30000);
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    // Lê tanto envio direto (postData) quanto formulário (parameter)
+    const raw = (e && e.postData && e.postData.contents) 
+                  ? e.postData.contents 
+                  : (e && e.parameter ? e.parameter.payload : null);
+
+    if (!raw) {
+      return ContentService.createTextOutput(JSON.stringify({ status: 'vazio' }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    const payload = JSON.parse(raw);
+    if (/^[A-Za-z0-9_-]{1,100}$/.test(payload.revision || '')) catalogRevision = payload.revision;
+    if (payload.action === 'resetPlatform' && catalogRevision) {
+      const resetAt = resetCatalogSystem(payload);
+      CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify({ status: 'ok', resetAt: resetAt }), 21600);
+    }
+    if (payload.action === 'saveWhatsAppCover' && catalogRevision) {
+      const coverProps = PropertiesService.getScriptProperties();
+      if (githubCoverConfigured() && (!coverProps.getProperty('DRIVE_MANAGER_KEY') || payload.managerKey !== coverProps.getProperty('DRIVE_MANAGER_KEY'))) {
+        throw new Error('Informe a chave de gerenciamento do Google Drive para publicar a capa.');
+      }
+      const imageUrl = saveWhatsAppCover(payload.image);
+      const imageVersion = coverDigest(Utilities.base64Decode(payload.image.split(',')[1])).slice(0, 16);
+      if (githubCoverConfigured()) {
+        coverProps.setProperty('GITHUB_COVER_APPROVED_DIGEST', coverDigest(Utilities.base64Decode(payload.image.split(',')[1])));
+        coverProps.setProperty('GITHUB_COVER_STATUS', 'Aguardando publicacao automatica.');
+      }
+      const configSheet = getOrCreateSheet(ss, 'Configuracoes');
+      const current = readChunkedData(configSheet);
+      const config = current ? JSON.parse(current) : {};
+      config.ogImage = imageUrl;
+      config.ogImageVersion = imageVersion;
+      writeChunkedData(configSheet, JSON.stringify(config));
+      if (githubCoverConfigured()) {
+        // Publish now instead of waiting for the five-minute background trigger.
+        // Release the request lock so the publisher can acquire the script lock.
+        lock.releaseLock();
+        publishWhatsAppCoverToGitHub();
+      }
+      CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify({ status: 'ok', imageUrl: imageUrl, imageVersion: imageVersion, githubAuto: githubCoverConfigured() }), 21600);
+    }
+    if (payload.action === 'manageDriveAccount' && catalogRevision) {
+      manageDriveAccount(payload);
+      CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify({ status: 'ok' }), 21600);
+    }
+
+    if (payload.action === 'saveDishes' && payload.dishes) {
+      if (Number(payload.resetAt) < currentCatalogResetAt(ss)) throw new Error('O catálogo foi zerado. Atualize a página antes de sincronizar.');
+      const storedDishes = storeCatalogImages(payload.dishes);
+      writeChunkedData(getOrCreateSheet(ss, 'Pratos'), JSON.stringify(storedDishes));
+      if (catalogRevision) CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify({ status: 'ok' }), 21600);
+    }
+
+
+    if (payload.action === 'saveBusiness' && payload.business) {
+      const resetAt = currentCatalogResetAt(ss);
+      if (Number(payload.business.resetAt) < resetAt) throw new Error('O sistema foi zerado. Atualize a página antes de salvar configurações.');
+      writeChunkedData(getOrCreateSheet(ss, 'Configuracoes'), JSON.stringify({ ...payload.business, resetAt: resetAt || Number(payload.business.resetAt) || 0 }));
+      if (catalogRevision) CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify({ status: 'ok' }), 21600);
+    }
+
+    if (payload.action === 'saveAppName' && typeof payload.appName === 'string') {
+      const configSheet = getOrCreateSheet(ss, 'Configuracoes');
+      const current = readChunkedData(configSheet);
+      const config = current ? JSON.parse(current) : {};
+      config.installAppName = payload.appName.trim();
+      writeChunkedData(configSheet, JSON.stringify(config));
+    }
+
+    return ContentService.createTextOutput(JSON.stringify({ status: 'ok' }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    if (catalogRevision) CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify({ status: 'error', message: String(err.message || err).slice(0, 300) }), 21600);
+    return ContentService.createTextOutput(JSON.stringify({ status: 'erro', message: err.toString() }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } finally {
+    if (lock.hasLock()) lock.releaseLock();
+  }
+}
