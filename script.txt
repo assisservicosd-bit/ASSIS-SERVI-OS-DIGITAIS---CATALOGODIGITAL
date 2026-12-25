@@ -526,6 +526,10 @@ function doPost(e) {
 
     const payload = JSON.parse(raw);
     if (/^[A-Za-z0-9_-]{1,100}$/.test(payload.revision || '')) catalogRevision = payload.revision;
+    if (payload.action === 'generateDishAd' && catalogRevision) {
+      const ad = generateDishAdvertisement(payload);
+      CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify({ status: 'ok', ad: ad }), 600);
+    }
     if (payload.action === 'resetPlatform' && catalogRevision) {
       const resetAt = resetCatalogSystem(payload);
       CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify({ status: 'ok', resetAt: resetAt }), 21600);
@@ -592,4 +596,36 @@ function doPost(e) {
   } finally {
     if (lock.hasLock()) lock.releaseLock();
   }
+}
+
+function generateDishAdvertisement(payload) {
+  const apiKey = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
+  if (!apiKey) throw new Error('Configure GEMINI_API_KEY nas propriedades do Apps Script.');
+  const name = String(payload.name || '').trim().slice(0, 100);
+  if (!name) throw new Error('Informe o nome do produto ou serviço.');
+  const prompt = [
+    'Crie uma propaganda curta, atraente e natural em português do Brasil para um catálogo digital, baseada somente no nome informado.',
+    'Responda somente com uma frase de no máximo 20 palavras.',
+    'Não use categoria, descrição ou especificações. Não invente características, benefícios, materiais, prazos ou descontos.',
+    'Nome do produto ou serviço: ' + name
+  ].join('\n');
+  const response = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { 'x-goog-api-key': apiKey },
+    payload: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.7, maxOutputTokens: 80 } }),
+    muteHttpExceptions: true
+  });
+  const code = response.getResponseCode();
+  let data = {};
+  try { data = JSON.parse(response.getContentText()); } catch (error) {}
+  if (code < 200 || code >= 300) {
+    const detail = data.error && data.error.message ? String(data.error.message).slice(0, 180) : 'Resposta inválida do Gemini.';
+    throw new Error('Gemini não conseguiu criar a propaganda: ' + detail);
+  }
+  const text = data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts
+    ? data.candidates[0].content.parts.map(part => part.text || '').join('').trim()
+    : '';
+  if (!text) throw new Error('O Gemini não retornou uma propaganda. Tente novamente.');
+  return text.replace(/^['"“”]+|['"“”]+$/g, '').slice(0, 300);
 }
