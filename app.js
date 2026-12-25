@@ -2107,8 +2107,10 @@
       render();
       window.setInterval(()=>{renderBusinessHours();render();}, 1000);
       await loadFromSheet();
-      await loadBackgroundMusic();
-      void playDailyAudio();
+      window.setTimeout(()=>{
+        void loadBackgroundMusic().then(()=>void startBackgroundMusic());
+        void playDailyAudio();
+      },1000);
     }finally{document.body.classList.add('catalog-ready');}
   });
 })();
