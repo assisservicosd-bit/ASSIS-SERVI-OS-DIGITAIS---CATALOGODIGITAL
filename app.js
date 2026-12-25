@@ -432,7 +432,7 @@
   });
   async function startBackgroundMusic(){
     if(!backgroundMusicPlayer.src)return;
-    backgroundMusicPlayer.volume=dailyVoicePlaying?0.005:0.02;
+    backgroundMusicPlayer.volume=dailyVoicePlaying?0.01:0.02;
     try{await backgroundMusicPlayer.play();backgroundMusicPlayButton.hidden=true;}
     catch(error){backgroundMusicPlayButton.hidden=false;}
   }
@@ -489,7 +489,7 @@
       dailyAudioPlayer.addEventListener('ended',()=>{dailyVoicePlaying=false;void startBackgroundMusic();},{once:true});
       void startBackgroundMusic();
       const play=async()=>{
-        dailyVoicePlaying=true;backgroundMusicPlayer.volume=0.005;
+        dailyVoicePlaying=true;backgroundMusicPlayer.volume=0.01;
         try{
           await dailyAudioPlayer.play();
           dailyAudioPlayButton.hidden=true;
@@ -939,7 +939,7 @@
   const dishAudioView=document.createElement('section');
   dishAudioView.className='dish-admin-view audio-admin-view';
   dishAudioView.hidden=true;
-  dishAudioView.innerHTML='<section class="audio-admin-card"><h3>Recado de voz do dia</h3><p>Grave um recado. Depois você pode ouvir e decidir se quer enviar ao Google Drive.</p><button type="button" class="primary-button" id="recordDailyAudio">Gravar áudio</button><audio id="dailyVoicePreview" controls preload="none" hidden></audio><div class="audio-admin-actions" id="dailyVoiceActions" hidden><button type="button" class="primary-button" id="saveDailyVoice">Salvar recado no Google Drive</button><button type="button" class="text-button" id="discardDailyVoice">Gravar novamente</button></div><p id="dailyVoiceStatus" class="audio-admin-status" aria-live="polite"></p></section><section class="audio-admin-card"><h3>Música de fundo</h3><p>Escolha até quatro músicas para tocar em sequência, bem baixinho, enquanto a página estiver aberta. Você pode ouvir cada uma antes de salvar.</p><label>Selecionar até 4 arquivos de áudio<input id="backgroundMusicFile" type="file" accept="audio/*" multiple></label><div id="backgroundMusicPreviews" class="background-music-previews"></div><div class="audio-admin-actions"><button type="button" class="primary-button" id="saveBackgroundMusic" disabled>Salvar playlist no Google Drive</button><button type="button" class="text-button" id="removeBackgroundMusic" hidden>Apagar músicas do Google Drive</button></div><p id="backgroundMusicStatus" class="audio-admin-status" aria-live="polite"></p></section>';
+  dishAudioView.innerHTML='<section class="audio-admin-card"><h3>Recado de voz do dia</h3><p>Grave um recado. Depois você pode ouvir e decidir se quer enviar ao Google Drive.</p><button type="button" class="primary-button" id="recordDailyAudio">Gravar áudio</button><audio id="dailyVoicePreview" controls preload="none" hidden></audio><div class="audio-admin-actions" id="dailyVoiceActions" hidden><button type="button" class="primary-button" id="saveDailyVoice">Salvar recado no Google Drive</button><button type="button" class="text-button" id="discardDailyVoice">Gravar novamente</button></div><div class="audio-admin-actions"><button type="button" class="text-button" id="removeDailyVoice">Apagar recado do Google Drive</button></div><p id="dailyVoiceStatus" class="audio-admin-status" aria-live="polite"></p></section><section class="audio-admin-card"><h3>Música de fundo</h3><p>Escolha até quatro músicas para tocar em sequência, bem baixinho, enquanto a página estiver aberta. Você pode ouvir cada uma antes de salvar.</p><label>Selecionar até 4 arquivos de áudio<input id="backgroundMusicFile" type="file" accept="audio/*" multiple></label><div id="backgroundMusicPreviews" class="background-music-previews"></div><div class="audio-admin-actions"><button type="button" class="primary-button" id="saveBackgroundMusic" disabled>Salvar playlist no Google Drive</button><button type="button" class="text-button" id="removeBackgroundMusic" hidden>Apagar músicas do Google Drive</button></div><p id="backgroundMusicStatus" class="audio-admin-status" aria-live="polite"></p></section>';
   dishFormView.append($('#dishForm'));
   dishProductsView.append($('#adminList'));
   dishPanel.replaceChildren(dishAdminTabs,dishFormView,dishProductsView,dishAudioView);
@@ -1023,6 +1023,27 @@
     finally{button.disabled=false;}
   });
   $('#discardDailyVoice').addEventListener('click',()=>{clearDailyVoicePreview();dailyAudioRecordButton.click();});
+  $('#removeDailyVoice').addEventListener('click',async event=>{
+    const button=event.currentTarget;
+    if(!window.confirm('Apagar o recado de voz salvo no Google Drive?'))return;
+    button.disabled=true;dailyVoiceStatus.textContent='Apagando recado do Google Drive…';
+    try{
+      const revision='voice_remove_'+Date.now()+'_'+Math.random().toString(36).slice(2);
+      await fetch(API_URL,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'removeDailyAudio',revision})});
+      let status;
+      for(let attempt=0;attempt<60;attempt++){
+        const response=await fetch(catalogEndpoint('catalogStatus',{revision}),{cache:'no-store'});status=await response.json();
+        if(status.status==='ok')break;
+        if(status.status==='error'||status.status==='invalid')throw new Error(status.message||'Não foi possível apagar o recado.');
+        await new Promise(resolve=>setTimeout(resolve,500));
+      }
+      if(status?.status!=='ok')throw new Error('A remoção do recado demorou demais.');
+      dailyAudioPlayer.pause();dailyAudioPlayer.removeAttribute('src');dailyAudioPlayer.load();dailyVoicePlaying=false;dailyAudioPlayButton.hidden=true;
+      if(dailyAudioPlayer.dataset.objectUrl){URL.revokeObjectURL(dailyAudioPlayer.dataset.objectUrl);delete dailyAudioPlayer.dataset.objectUrl;}
+      clearDailyVoicePreview();dailyVoiceStatus.textContent='Recado apagado do Google Drive.';void startBackgroundMusic();toast('Recado de voz apagado.');
+    }catch(error){dailyVoiceStatus.textContent=error.message||'Não foi possível apagar o recado.';}
+    finally{button.disabled=false;}
+  });
   const backgroundMusicInput=$('#backgroundMusicFile'),backgroundMusicPreviews=$('#backgroundMusicPreviews'),backgroundMusicStatus=$('#backgroundMusicStatus'),saveBackgroundMusicButton=$('#saveBackgroundMusic');
   let selectedBackgroundMusic=[],backgroundMusicPreviewUrls=[];
   backgroundMusicInput.addEventListener('change',()=>{

@@ -441,6 +441,20 @@ function removeBackgroundMusic() {
   return { status: 'ok' };
 }
 
+function removeDailyAudio() {
+  const props = PropertiesService.getScriptProperties();
+  const totalParts = Number(props.getProperty('DAILY_AUDIO_TOTAL_PARTS')) || 0;
+  for (let index = 0; index < totalParts; index++) {
+    const key = 'DAILY_AUDIO_PART_' + index, fileId = props.getProperty(key);
+    if (fileId) { try { DriveApp.getFileById(fileId).setTrashed(true); } catch (error) {} }
+    props.deleteProperty(key);
+  }
+  const legacyId = props.getProperty('DAILY_AUDIO_FILE_ID');
+  if (legacyId) { try { DriveApp.getFileById(legacyId).setTrashed(true); } catch (error) {} }
+  ['DAILY_AUDIO_DAY','DAILY_AUDIO_TOTAL_PARTS','DAILY_AUDIO_READY','DAILY_AUDIO_MIME_TYPE','DAILY_AUDIO_FILE_ID'].forEach(key=>props.deleteProperty(key));
+  return { status: 'ok' };
+}
+
 function resetCatalogAudio() {
   const props = PropertiesService.getScriptProperties();
   removeBackgroundMusic();
@@ -846,6 +860,10 @@ function doPost(e) {
     if (payload.action === 'saveDailyAudioPart' && catalogRevision) {
       const savedAudio = saveDailyAudioPart(payload);
       CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify(savedAudio), 600);
+    }
+    if (payload.action === 'removeDailyAudio' && catalogRevision) {
+      const removedAudio = removeDailyAudio();
+      CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify(removedAudio), 600);
     }
     if (payload.action === 'saveBackgroundMusicPart' && catalogRevision) {
       const savedMusic = saveBackgroundMusicPart(payload);
