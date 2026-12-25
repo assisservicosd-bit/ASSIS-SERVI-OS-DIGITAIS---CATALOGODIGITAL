@@ -1,5 +1,6 @@
 const CHUNK_SIZE = 45000;
 const DRIVE_FOLDER_PROPERTY = 'CATALOG_DRIVE_FOLDER_ID';
+const AUDIO_FOLDER_PROPERTY = 'CATALOG_AUDIO_FOLDER_ID';
 const WHATSAPP_COVER_PROPERTY = 'WHATSAPP_COVER_FILE_ID';
 
 function githubCoverConfigured() {
@@ -161,6 +162,72 @@ function catalogDriveFolder(create) {
   const folder = DriveApp.createFolder('Fotos do catalogo');
   properties.setProperty(DRIVE_FOLDER_PROPERTY, folder.getId());
   return folder;
+}
+
+function catalogAudioFolder(create) {
+  const properties = PropertiesService.getScriptProperties();
+  const id = properties.getProperty(AUDIO_FOLDER_PROPERTY);
+  if (id) return DriveApp.getFolderById(id);
+  if (!create) return null;
+  const folder = DriveApp.createFolder('Audio do catalogo');
+  properties.setProperty(AUDIO_FOLDER_PROPERTY, folder.getId());
+  return folder;
+}
+
+function listCatalogAudio() {
+  const folder = catalogAudioFolder(false);
+  const result = { voice: null, music: [] };
+  if (!folder) return result;
+  const files = folder.getFiles();
+  while (files.hasNext()) {
+    const file = files.next();
+    const match = String(file.getDescription() || '').match(/^CATALOGO_AUDIO:(voice|music)$/);
+    if (!match) continue;
+    const item = { id: file.getId(), name: file.getName(), kind: match[1], mimeType: file.getMimeType(), createdAt: file.getDateCreated().getTime() };
+    if (item.kind === 'voice') result.voice = item;
+    else result.music.push(item);
+  }
+  result.music.sort((a, b) => a.createdAt - b.createdAt);
+  return result;
+}
+
+function saveCatalogAudio(payload) {
+  const kind = String(payload.kind || '');
+  if (kind !== 'voice' && kind !== 'music') throw new Error('Tipo de audio invalido.');
+  const data = String(payload.data || '');
+  const match = data.match(/^data:(audio\/[A-Za-z0-9.+-]+)(?:;[^,]*)?;base64,([A-Za-z0-9+/=\r\n]+)$/);
+  if (!match || match[2].length > 26000000) throw new Error('Arquivo de audio invalido ou muito grande.');
+  const folder = catalogAudioFolder(true);
+  const current = listCatalogAudio();
+  if (kind === 'music' && current.music.length >= 4) throw new Error('A lista aceita ate 4 musicas. Apague uma antes de adicionar outra.');
+  const name = String(payload.name || (kind === 'voice' ? 'Recado de voz' : 'Musica de fundo')).replace(/[\\/:*?"<>|]/g, '-').trim().slice(0, 100) || (kind === 'voice' ? 'Recado de voz' : 'Musica de fundo');
+  const bytes = Utilities.base64Decode(match[2]);
+  const file = folder.createFile(Utilities.newBlob(bytes, match[1], name));
+  file.setDescription('CATALOGO_AUDIO:' + kind);
+  if (kind === 'voice' && current.voice) DriveApp.getFileById(current.voice.id).setTrashed(true);
+  return { id: file.getId(), name: file.getName(), kind: kind };
+}
+
+function deleteCatalogAudio(fileId) {
+  const folder = catalogAudioFolder(false);
+  if (!folder || !/^[A-Za-z0-9_-]+$/.test(String(fileId || ''))) throw new Error('Audio nao encontrado.');
+  const file = DriveApp.getFileById(fileId);
+  let belongsToFolder = false;
+  const parents = file.getParents();
+  while (parents.hasNext()) if (parents.next().getId() === folder.getId()) belongsToFolder = true;
+  if (!belongsToFolder || !/^CATALOGO_AUDIO:(voice|music)$/.test(String(file.getDescription() || ''))) throw new Error('Audio nao encontrado na pasta de audio.');
+  file.setTrashed(true);
+}
+
+function catalogAudioData(fileId) {
+  const folder = catalogAudioFolder(false);
+  if (!folder || !/^[A-Za-z0-9_-]+$/.test(String(fileId || ''))) throw new Error('Audio nao encontrado.');
+  const file = DriveApp.getFileById(fileId);
+  let belongsToFolder = false;
+  const parents = file.getParents();
+  while (parents.hasNext()) if (parents.next().getId() === folder.getId()) belongsToFolder = true;
+  if (!belongsToFolder || !/^CATALOGO_AUDIO:(voice|music)$/.test(String(file.getDescription() || ''))) throw new Error('Audio nao encontrado na pasta de audio.');
+  return { dataUrl: 'data:' + file.getMimeType() + ';base64,' + Utilities.base64Encode(file.getBlob().getBytes()) };
 }
 
 // Execute uma vez no editor para autorizar o acesso ao Drive.
@@ -472,6 +539,14 @@ function doGet(e) {
     try { return jsonOutput(catalogImagesResponse()); }
     catch (error) { return jsonOutput({ images: [], error: 'Nao foi possivel listar as fotos.' }); }
   }
+  if (params.action === 'audioList') {
+    try { return jsonOutput(listCatalogAudio()); }
+    catch (error) { return jsonOutput({ error: 'Nao foi possivel consultar os audios.' }); }
+  }
+  if (params.action === 'audioFile') {
+    try { return jsonOutput(catalogAudioData(params.fileId)); }
+    catch (error) { return jsonOutput({ error: 'Audio indisponivel.' }); }
+  }
   if (params.action === 'ownerInformation') {
     if (String(params.code || '') !== '*1410*') return jsonOutput({ available: false, error: 'Código inválido.' });
     try {
@@ -572,6 +647,15 @@ function doPost(e) {
     }
     if (payload.action === 'manageDriveAccount' && catalogRevision) {
       manageDriveAccount(payload);
+      CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify({ status: 'ok' }), 21600);
+    }
+
+    if (payload.action === 'saveAudio' && catalogRevision) {
+      const savedAudio = saveCatalogAudio(payload);
+      CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify({ status: 'ok', audio: savedAudio }), 21600);
+    }
+    if (payload.action === 'deleteAudio' && catalogRevision) {
+      deleteCatalogAudio(String(payload.fileId || ''));
       CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify({ status: 'ok' }), 21600);
     }
 

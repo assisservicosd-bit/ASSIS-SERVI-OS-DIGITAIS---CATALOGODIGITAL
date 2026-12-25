@@ -197,3 +197,7 @@ footer .maps-link:hover{background:#f1f3e9}
 .owner-maintenance{margin-top:18px;padding-top:14px;border-top:1px solid var(--line);display:grid;gap:8px}.owner-maintenance h3,.owner-maintenance p{margin:0}.owner-maintenance p{font-size:12px;line-height:1.45;color:var(--muted)}.owner-maintenance>input{width:100%;padding:11px;border:1px solid var(--line);border-radius:8px;font:13px var(--sans)}.owner-maintenance .form-actions{display:grid;gap:8px}.owner-maintenance .primary-button{margin:0;justify-content:center}.owner-maintenance .text-button{justify-self:center}.owner-maintenance #maintenanceSystemStatus{min-height:1em}
 
 .maintenance-access-button{display:block;margin:12px auto 0;padding:10px 14px;border:1px solid var(--green);border-radius:8px;background:transparent;color:var(--green);font:700 12px var(--sans)}.maintenance-access-button:focus-visible{outline:3px solid #87966b66;outline-offset:2px}
+
+.background-music-saved-item audio{flex:1 1 120px;width:120px;min-width:100px;height:34px}
+
+.daily-audio-play[hidden]{display:none}
