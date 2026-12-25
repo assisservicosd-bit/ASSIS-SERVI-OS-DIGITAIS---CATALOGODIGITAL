@@ -404,6 +404,88 @@
     Object.entries(params).forEach(([key,value])=>url.searchParams.set(key,value));
     return url.href;
   }
+  function dailyAudioDay(){
+    const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(part=>[part.type,part.value]));
+    return `${parts.year}-${parts.month}-${parts.day}`;
+  }
+  const dailyAudioPlayer=$('#dailyAudio'),dailyAudioPlayButton=$('#dailyAudioPlay');
+  const backgroundMusicPlayer=$('#backgroundMusicAudio'),backgroundMusicPlayButton=$('#backgroundMusicPlay');
+  function setBackgroundMusicSource(blob){
+    if(backgroundMusicPlayer.dataset.objectUrl)URL.revokeObjectURL(backgroundMusicPlayer.dataset.objectUrl);
+    backgroundMusicPlayer.pause();backgroundMusicPlayer.loop=true;backgroundMusicPlayer.volume=0.15;
+    backgroundMusicPlayer.dataset.objectUrl=URL.createObjectURL(blob);backgroundMusicPlayer.src=backgroundMusicPlayer.dataset.objectUrl;
+    backgroundMusicPlayButton.hidden=true;
+  }
+  function stopBackgroundMusic(){
+    backgroundMusicPlayer.pause();backgroundMusicPlayer.removeAttribute('src');backgroundMusicPlayer.load();
+    if(backgroundMusicPlayer.dataset.objectUrl)URL.revokeObjectURL(backgroundMusicPlayer.dataset.objectUrl);
+    delete backgroundMusicPlayer.dataset.objectUrl;backgroundMusicPlayButton.hidden=true;
+  }
+  async function startBackgroundMusic(){
+    if(!backgroundMusicPlayer.src)return;
+    backgroundMusicPlayer.volume=0.15;
+    try{await backgroundMusicPlayer.play();backgroundMusicPlayButton.hidden=true;}
+    catch(error){backgroundMusicPlayButton.hidden=false;}
+  }
+  backgroundMusicPlayButton.addEventListener('click',()=>{void startBackgroundMusic();});
+  async function loadBackgroundMusic(){
+    try{
+      const response=await fetch(catalogEndpoint('backgroundMusic'),{cache:'no-store'});
+      if(!response.ok)return;
+      const result=await response.json();
+      if(!result.available||!Number.isInteger(result.parts)||result.parts<1){$('#removeBackgroundMusic').hidden=true;stopBackgroundMusic();return;}
+      $('#removeBackgroundMusic').hidden=false;
+      const audioParts=[];
+      for(let index=0;index<result.parts;index++){
+        const partResponse=await fetch(catalogEndpoint('backgroundMusicPart',{index}),{cache:'no-store'});
+        if(!partResponse.ok)throw new Error('Uma parte da música não carregou.');
+        const part=await partResponse.json();
+        if(!part.data?.startsWith('data:audio/'))throw new Error(part.error||'Uma parte da música não carregou.');
+        const separator=part.data.indexOf(','),mimeType=part.data.slice(5,separator).split(';')[0];
+        const bytes=Uint8Array.from(atob(part.data.slice(separator+1)),character=>character.charCodeAt(0));
+        audioParts.push(new Blob([bytes],{type:mimeType}));
+      }
+      setBackgroundMusicSource(new Blob(audioParts,{type:result.mimeType||audioParts[0]?.type||'audio/mpeg'}));
+    }catch(error){console.error('Não foi possível carregar a música de fundo:',error);}
+  }
+  async function playDailyAudio(){
+    const day=dailyAudioDay();
+    let alreadyPlayed=false;try{alreadyPlayed=localStorage.getItem('assisDailyAudioPlayedDate')===day;}catch(error){}
+    try{
+      const response=await fetch(catalogEndpoint('dailyAudio',{day,played:alreadyPlayed?'1':'0'}),{cache:'no-store'});
+      if(!response.ok){void startBackgroundMusic();return;}
+      const result=await response.json();
+      if(!result.available){dailyAudioPlayButton.hidden=true;void startBackgroundMusic();return;}
+      if(alreadyPlayed){dailyAudioPlayButton.hidden=true;void startBackgroundMusic();return;}
+      if(!Number.isInteger(result.parts)||result.parts<1)return;
+      const audioParts=[];
+      for(let index=0;index<result.parts;index++){
+        const partResponse=await fetch(catalogEndpoint('dailyAudioPart',{day,index}),{cache:'no-store'});
+        if(!partResponse.ok)throw new Error('Uma parte do áudio não carregou.');
+        const part=await partResponse.json();
+        if(!part.data?.startsWith('data:audio/'))throw new Error(part.error||'Uma parte do áudio não carregou.');
+        const separator=part.data.indexOf(',');
+        const mimeType=part.data.slice(5,separator).split(';')[0];
+        const bytes=Uint8Array.from(atob(part.data.slice(separator+1)),character=>character.charCodeAt(0));
+        audioParts.push(new Blob([bytes],{type:mimeType}));
+      }
+      const assembledAudio=new Blob(audioParts,{type:result.mimeType||audioParts[0]?.type||'audio/webm'});
+      if(dailyAudioPlayer.dataset.objectUrl)URL.revokeObjectURL(dailyAudioPlayer.dataset.objectUrl);
+      dailyAudioPlayer.dataset.objectUrl=URL.createObjectURL(assembledAudio);
+      dailyAudioPlayer.src=dailyAudioPlayer.dataset.objectUrl;
+      dailyAudioPlayer.addEventListener('ended',()=>{void startBackgroundMusic();},{once:true});
+      void startBackgroundMusic();
+      const play=async()=>{
+        try{
+          await dailyAudioPlayer.play();
+          try{localStorage.setItem('assisDailyAudioPlayedDate',day);}catch(error){}
+          dailyAudioPlayButton.hidden=true;
+        }catch(error){dailyAudioPlayButton.hidden=false;}
+      };
+      dailyAudioPlayButton.addEventListener('click',play);
+      await play();
+    }catch(error){console.error('Não foi possível carregar o recado de voz de hoje:',error);void startBackgroundMusic();}
+  }
   function pumpDriveImages(){
     while(activeDriveImages<5&&driveImageQueue.length){
       const id=driveImageQueue.shift();
@@ -835,19 +917,24 @@
   const dishPanel=$('#panel-dishes');
   const dishAdminTabs=document.createElement('div');
   dishAdminTabs.className='dish-admin-tabs';
-  dishAdminTabs.innerHTML='<button type="button" class="active" data-dish-view="form">Cadastrar produto</button><button type="button" data-dish-view="products">Produtos cadastrados</button>';
+  dishAdminTabs.innerHTML='<button type="button" class="active" data-dish-view="form">Cadastrar produto</button><button type="button" data-dish-view="products">Produtos cadastrados</button><button type="button" data-dish-view="audio">Áudio</button>';
   const dishFormView=document.createElement('div');
   dishFormView.className='dish-admin-view';
   const dishProductsView=document.createElement('div');
   dishProductsView.className='dish-admin-view';
   dishProductsView.hidden=true;
+  const dishAudioView=document.createElement('section');
+  dishAudioView.className='dish-admin-view audio-admin-view';
+  dishAudioView.hidden=true;
+  dishAudioView.innerHTML='<section class="audio-admin-card"><h3>Recado de voz do dia</h3><p>Grave um recado. Depois você pode ouvir e decidir se quer enviar ao Google Drive.</p><button type="button" class="primary-button" id="recordDailyAudio">Gravar áudio</button><audio id="dailyVoicePreview" controls preload="none" hidden></audio><div class="audio-admin-actions" id="dailyVoiceActions" hidden><button type="button" class="primary-button" id="saveDailyVoice">Salvar recado no Google Drive</button><button type="button" class="text-button" id="discardDailyVoice">Gravar novamente</button></div><p id="dailyVoiceStatus" class="audio-admin-status" aria-live="polite"></p></section><section class="audio-admin-card"><h3>Música de fundo</h3><p>Escolha uma música para tocar em volume baixo enquanto a página estiver aberta. Você pode ouvir antes de salvar.</p><label>Selecionar arquivo de áudio<input id="backgroundMusicFile" type="file" accept="audio/*"></label><audio id="backgroundMusicPreview" controls preload="none" hidden></audio><div class="audio-admin-actions"><button type="button" class="primary-button" id="saveBackgroundMusic" disabled>Salvar música no Google Drive</button><button type="button" class="text-button" id="removeBackgroundMusic" hidden>Apagar música do Google Drive</button></div><p id="backgroundMusicStatus" class="audio-admin-status" aria-live="polite"></p></section>';
   dishFormView.append($('#dishForm'));
   dishProductsView.append($('#adminList'));
-  dishPanel.replaceChildren(dishAdminTabs,dishFormView,dishProductsView);
+  dishPanel.replaceChildren(dishAdminTabs,dishFormView,dishProductsView,dishAudioView);
   function setDishAdminView(view){
     const showProducts=view==='products';
-    dishFormView.hidden=showProducts;
+    dishFormView.hidden=view!=='form';
     dishProductsView.hidden=!showProducts;
+    dishAudioView.hidden=view!=='audio';
     dishAdminTabs.querySelectorAll('[data-dish-view]').forEach(button=>{
       const active=button.dataset.dishView===view;
       button.classList.toggle('active',active);
@@ -856,6 +943,117 @@
     if(showProducts){adminDialog.scrollTop=0;renderAdmin();}
     updateAdminBackToTop();
   }
+  let dailyAudioRecorder=null,dailyAudioStream=null,dailyAudioChunks=[],dailyAudioRecordingFailed=false,dailyVoicePreviewBlob=null,dailyVoicePreviewUrl='';
+  const dailyAudioRecordButton=$('#recordDailyAudio'),dailyVoicePreview=$('#dailyVoicePreview'),dailyVoiceActions=$('#dailyVoiceActions'),dailyVoiceStatus=$('#dailyVoiceStatus');
+  const readAudioDataUrl=blob=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error('Não foi possível preparar o áudio.'));reader.readAsDataURL(blob);});
+  async function uploadAudioInParts(blob,action,extra,statusElement){
+    const chunkSize=4*1024*1024,totalParts=Math.ceil(blob.size/chunkSize);
+    for(let index=0;index<totalParts;index++){
+      const part=blob.slice(index*chunkSize,Math.min(blob.size,(index+1)*chunkSize),blob.type||'audio/webm');
+      const audio=await readAudioDataUrl(part);
+      const revision='audio_'+Date.now()+'_'+index+'_'+Math.random().toString(36).slice(2);
+      statusElement.textContent=`Enviando parte ${index+1} de ${totalParts} para o Google Drive…`;
+      await fetch(API_URL,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action,revision,index,totalParts,audio,...extra})});
+      let status;
+      for(let attempt=0;attempt<120;attempt++){
+        const response=await fetch(catalogEndpoint('catalogStatus',{revision}),{cache:'no-store'});
+        if(!response.ok)throw new Error('Não foi possível confirmar o salvamento do áudio.');
+        status=await response.json();
+        if(status.status==='ok')break;
+        if(status.status==='error'||status.status==='invalid')throw new Error(status.message||'O Apps Script não conseguiu guardar o áudio.');
+        await new Promise(resolve=>setTimeout(resolve,1000));
+      }
+      if(status?.status!=='ok')throw new Error(`O salvamento da parte ${index+1} demorou demais. Tente novamente.`);
+    }
+  }
+  function clearDailyVoicePreview(){
+    if(dailyVoicePreviewUrl)URL.revokeObjectURL(dailyVoicePreviewUrl);
+    dailyVoicePreviewUrl='';dailyVoicePreview.removeAttribute('src');dailyVoicePreview.hidden=true;dailyVoiceActions.hidden=true;dailyVoicePreviewBlob=null;
+  }
+  dailyAudioRecordButton.addEventListener('click',async()=>{
+    if(dailyAudioRecorder?.state==='recording'){dailyAudioRecordButton.textContent='Finalizando gravação…';dailyAudioRecordButton.disabled=true;dailyAudioRecorder.stop();return;}
+    if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){dailyVoiceStatus.textContent='Este navegador não permite gravar áudio. Abra o site em um navegador atualizado.';return;}
+    clearDailyVoicePreview();
+    dailyAudioRecordButton.disabled=true;dailyAudioRecordButton.textContent='Aguardando microfone…';dailyVoiceStatus.textContent='Permita o acesso ao microfone para começar a gravar.';
+    try{
+      dailyAudioStream=await navigator.mediaDevices.getUserMedia({audio:true});
+      const mimeType=['audio/webm;codecs=opus','audio/mp4','audio/ogg;codecs=opus'].find(type=>MediaRecorder.isTypeSupported(type));
+      dailyAudioRecorder=mimeType?new MediaRecorder(dailyAudioStream,{mimeType}):new MediaRecorder(dailyAudioStream);
+      dailyAudioChunks=[];dailyAudioRecordingFailed=false;
+      dailyAudioRecorder.addEventListener('dataavailable',event=>{if(event.data?.size)dailyAudioChunks.push(event.data);});
+      dailyAudioRecorder.addEventListener('error',()=>{dailyAudioRecordingFailed=true;dailyAudioStream?.getTracks().forEach(track=>track.stop());dailyAudioRecorder=null;dailyAudioStream=null;dailyAudioRecordButton.disabled=false;dailyAudioRecordButton.textContent='Gravar áudio';dailyVoiceStatus.textContent='A gravação falhou. Verifique a permissão do microfone e tente novamente.';},{once:true});
+      dailyAudioRecorder.addEventListener('stop',()=>{
+        const recorder=dailyAudioRecorder;
+        if(dailyAudioRecordingFailed){dailyAudioRecordingFailed=false;dailyAudioStream?.getTracks().forEach(track=>track.stop());dailyAudioStream=null;dailyAudioRecorder=null;dailyAudioChunks=[];dailyAudioRecordButton.disabled=false;dailyAudioRecordButton.textContent='Gravar áudio';return;}
+        dailyVoicePreviewBlob=new Blob(dailyAudioChunks,{type:recorder?.mimeType||'audio/webm'});
+        dailyAudioStream?.getTracks().forEach(track=>track.stop());dailyAudioStream=null;dailyAudioRecorder=null;dailyAudioChunks=[];
+        dailyAudioRecordButton.disabled=false;dailyAudioRecordButton.textContent='Gravar áudio';
+        if(!dailyVoicePreviewBlob.size){dailyVoiceStatus.textContent='Nenhum áudio foi gravado. Tente novamente.';return;}
+        dailyVoicePreviewUrl=URL.createObjectURL(dailyVoicePreviewBlob);dailyVoicePreview.src=dailyVoicePreviewUrl;dailyVoicePreview.hidden=false;dailyVoiceActions.hidden=false;
+        dailyVoiceStatus.textContent='Ouça a prévia. O áudio só será enviado ao Drive quando você tocar em Salvar recado.';
+      },{once:true});
+      dailyAudioRecorder.start();dailyAudioRecordButton.disabled=false;dailyAudioRecordButton.textContent='Parar gravação';
+      dailyVoiceStatus.textContent='Gravando… Toque em “Parar gravação” para ouvir a prévia.';
+    }catch(error){dailyAudioStream?.getTracks().forEach(track=>track.stop());dailyAudioStream=null;dailyAudioRecorder=null;dailyAudioRecordButton.disabled=false;dailyAudioRecordButton.textContent='Gravar áudio';dailyVoiceStatus.textContent=error.name==='NotAllowedError'?'Permita o acesso ao microfone para gravar o áudio.':'Não foi possível iniciar a gravação. Confira o microfone e tente novamente.';}
+  });
+  $('#saveDailyVoice').addEventListener('click',async event=>{
+    const button=event.currentTarget;
+    if(!dailyVoicePreviewBlob)return;
+    button.disabled=true;
+    try{
+      await uploadAudioInParts(dailyVoicePreviewBlob,'saveDailyAudioPart',{day:dailyAudioDay()},dailyVoiceStatus);
+      dailyVoiceStatus.textContent='Recado salvo no Google Drive para hoje. Ele será apagado no dia seguinte.';
+      dailyVoiceActions.hidden=true;
+      toast('Recado de voz salvo para hoje.');
+    }catch(error){dailyVoiceStatus.textContent=error.message||'Não foi possível salvar o recado.';}
+    finally{button.disabled=false;}
+  });
+  $('#discardDailyVoice').addEventListener('click',()=>{clearDailyVoicePreview();dailyAudioRecordButton.click();});
+  const backgroundMusicInput=$('#backgroundMusicFile'),backgroundMusicPreview=$('#backgroundMusicPreview'),backgroundMusicStatus=$('#backgroundMusicStatus'),saveBackgroundMusicButton=$('#saveBackgroundMusic');
+  let selectedBackgroundMusic=null,backgroundMusicPreviewUrl='';
+  backgroundMusicInput.addEventListener('change',()=>{
+    selectedBackgroundMusic=backgroundMusicInput.files?.[0]||null;
+    if(backgroundMusicPreviewUrl)URL.revokeObjectURL(backgroundMusicPreviewUrl);
+    backgroundMusicPreviewUrl='';
+    if(!selectedBackgroundMusic){backgroundMusicPreview.hidden=true;saveBackgroundMusicButton.disabled=true;return;}
+    backgroundMusicPreviewUrl=URL.createObjectURL(selectedBackgroundMusic);backgroundMusicPreview.src=backgroundMusicPreviewUrl;backgroundMusicPreview.volume=0.15;backgroundMusicPreview.hidden=false;saveBackgroundMusicButton.disabled=false;
+    backgroundMusicStatus.textContent='Ouça a música. Ao salvar, a versão atual do Drive será substituída.';
+  });
+  saveBackgroundMusicButton.addEventListener('click',async()=>{
+    if(!selectedBackgroundMusic)return;
+    const musicFile=selectedBackgroundMusic;
+    saveBackgroundMusicButton.disabled=true;backgroundMusicInput.disabled=true;
+    try{
+      const uploadId='music_'+Date.now()+'_'+Math.random().toString(36).slice(2);
+      await uploadAudioInParts(musicFile,'saveBackgroundMusicPart',{uploadId,mimeType:musicFile.type||'audio/webm'},backgroundMusicStatus);
+      backgroundMusicStatus.textContent='Música salva no Google Drive e pronta para tocar em volume baixo.';
+      $('#removeBackgroundMusic').hidden=false;
+      setBackgroundMusicSource(musicFile);
+      void startBackgroundMusic();
+      selectedBackgroundMusic=null;backgroundMusicInput.value='';
+      toast('Música de fundo atualizada.');
+    }catch(error){backgroundMusicStatus.textContent=error.message||'Não foi possível salvar a música.';}
+    finally{backgroundMusicInput.disabled=false;saveBackgroundMusicButton.disabled=!selectedBackgroundMusic;}
+  });
+  $('#removeBackgroundMusic').addEventListener('click',async event=>{
+    const button=event.currentTarget;
+    if(!window.confirm('Apagar a música de fundo do Google Drive?'))return;
+    button.disabled=true;backgroundMusicStatus.textContent='Apagando música do Google Drive…';
+    try{
+      const revision='music_remove_'+Date.now()+'_'+Math.random().toString(36).slice(2);
+      await fetch(API_URL,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'removeBackgroundMusic',revision})});
+      let status;
+      for(let attempt=0;attempt<60;attempt++){
+        const response=await fetch(catalogEndpoint('catalogStatus',{revision}),{cache:'no-store'});status=await response.json();
+        if(status.status==='ok')break;
+        if(status.status==='error'||status.status==='invalid')throw new Error(status.message||'Não foi possível apagar a música.');
+        await new Promise(resolve=>setTimeout(resolve,500));
+      }
+      if(status?.status!=='ok')throw new Error('A remoção da música demorou demais.');
+      stopBackgroundMusic();button.hidden=true;backgroundMusicStatus.textContent='Música apagada do Google Drive.';toast('Música removida.');
+    }catch(error){backgroundMusicStatus.textContent=error.message||'Não foi possível apagar a música.';}
+    finally{button.disabled=false;}
+  });
   dishAdminTabs.setAttribute('role','tablist');
   dishAdminTabs.querySelectorAll('[data-dish-view]').forEach(button=>{button.setAttribute('role','tab');button.setAttribute('aria-selected',String(button.dataset.dishView==='form'));button.addEventListener('click',()=>setDishAdminView(button.dataset.dishView));});
   adminSearchBox.className='admin-search-box';
@@ -1593,7 +1791,7 @@
       }
       if(status?.status!=='ok'||!status.ad)throw new Error('A criação demorou demais. Tente novamente.');
       const previous=$('#dishIngredients').value.split(/\r?\n/).filter(line=>!/^propaganda:\s*/i.test(line));
-      $('#dishIngredients').value=[...previous.filter(line=>line.trim()),`Propaganda: ${status.ad}`].join('\n');
+      $('#dishIngredients').value=[...previous.filter(line=>line.trim()),status.ad].join('\n');
       $('#dishIngredients').dispatchEvent(new Event('input',{bubbles:true}));
       showDishNotice('Propaganda criada e adicionada às especificações.','progress');
       $('#dishIngredients').focus();
@@ -1909,6 +2107,8 @@
       render();
       window.setInterval(()=>{renderBusinessHours();render();}, 1000);
       await loadFromSheet();
+      await loadBackgroundMusic();
+      void playDailyAudio();
     }finally{document.body.classList.add('catalog-ready');}
   });
 })();
