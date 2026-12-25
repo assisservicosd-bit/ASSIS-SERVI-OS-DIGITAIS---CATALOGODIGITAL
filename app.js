@@ -710,20 +710,6 @@
   function updateDetailGallery(){const image=$('#detailImage');setDishImage(image,detailImages[detailImageIndex]);$('#detailImageCount').textContent=`${detailImageIndex+1} / ${detailImages.length}`;$('#detailImageCount').hidden=detailImages.length<2;}
     const readDescriptionButton=$('#readDescription');
   let descriptionUtterance=null;
-  let speechVoicesPromise=null;
-  function getDescriptionVoice(){
-    const synthesis=window.speechSynthesis;
-    const available=synthesis.getVoices();
-    if(available.length)return Promise.resolve(available);
-    if(speechVoicesPromise)return speechVoicesPromise;
-    speechVoicesPromise=new Promise(resolve=>{
-      let settled=false;
-      const finish=()=>{if(settled)return;settled=true;clearTimeout(timer);synthesis.removeEventListener('voiceschanged',finish);resolve(synthesis.getVoices());};
-      const timer=setTimeout(finish,1200);
-      synthesis.addEventListener('voiceschanged',finish,{once:true});
-    }).finally(()=>{speechVoicesPromise=null;});
-    return speechVoicesPromise;
-  }
   function chooseDescriptionVoice(voices){
     const brazilian=voices.filter(voice=>/^pt-BR$/i.test(voice.lang));
     const portuguese=brazilian.length?brazilian:voices.filter(voice=>/^pt(?:-|$)/i.test(voice.lang));
@@ -733,12 +719,12 @@
   function finishDescriptionSpeech(utterance){
     if(descriptionUtterance!==utterance)return;
     descriptionUtterance=null;
-    readDescriptionButton.innerHTML='<span aria-hidden="true">🔊</span> Ouvir descrição e especificações';
+    readDescriptionButton.innerHTML='<span aria-hidden="true">🔊</span>';
   }
   function stopDescriptionSpeech(){
     if('speechSynthesis' in window)window.speechSynthesis.cancel();
     descriptionUtterance=null;
-    readDescriptionButton.innerHTML='<span aria-hidden="true">🔊</span> Ouvir descrição e especificações';
+    readDescriptionButton.innerHTML='<span aria-hidden="true">🔊</span>';
   }
   function startDescriptionSpeech(){
     if(!('speechSynthesis' in window)||!('SpeechSynthesisUtterance' in window))return;
@@ -754,15 +740,13 @@
     utterance.pitch=1;
     utterance.onend=()=>finishDescriptionSpeech(utterance);
     utterance.onerror=()=>finishDescriptionSpeech(utterance);
-    readDescriptionButton.innerHTML='<span aria-hidden="true">⏹</span> Parar leitura';
+    readDescriptionButton.innerHTML='<span aria-hidden="true">⏹</span>';
     const synthesis=window.speechSynthesis;
     synthesis.cancel();
-    getDescriptionVoice().then(voices=>{
-      if(descriptionUtterance!==utterance)return;
-      const voice=chooseDescriptionVoice(voices);
-      if(voice)utterance.voice=voice;
-      synthesis.speak(utterance);
-    });
+    const voice=chooseDescriptionVoice(synthesis.getVoices());
+    if(voice)utterance.voice=voice;
+    // Falar dentro do clique mantém a autorização de áudio exigida por navegadores móveis.
+    synthesis.speak(utterance);
   }
   readDescriptionButton.addEventListener('click',startDescriptionSpeech);
   $('#foodDialog').addEventListener('close',()=>{clearInterval(detailSlideTimer);detailSlideTimer=0;stopDescriptionSpeech();});
@@ -918,7 +902,7 @@
   adminBackToTop.addEventListener('click',()=>adminDialog.scrollTo({top:0,behavior:'smooth'}));
   function normalizeAdminTranscript(text){const commonCorrections={nao:'não',voce:'você',descricao:'descrição',especificacoes:'especificações',preco:'preço',endereco:'endereço',servico:'serviço',pagina:'página',facil:'fácil',unico:'único',unica:'única'};return String(text||'').normalize('NFC').replace(/\s+/g,' ').replace(/\s+([,.!?;:])/g,'$1').replace(/([,.!?;:])(?=\S)/g,'$1 ').replace(/\b(nao|voce|descricao|especificacoes|preco|endereco|servico|pagina|facil|unico|unica)\b/gi,word=>commonCorrections[word.toLocaleLowerCase('pt-BR')]).trim().replace(/^\p{L}/u,letter=>letter.toLocaleUpperCase('pt-BR'));}
   const enhanceAdminVoiceFields = () => {
-    adminDialog.querySelectorAll('.admin-panel:not(#panel-visual) input[type="color"], .admin-panel:not(#panel-visual) textarea:disabled, #dishForm input:not([type="hidden"]):not([type="file"]), #dishForm textarea').forEach(field => {
+    adminDialog.querySelectorAll('.admin-panel:not(#panel-visual) input[type="text"], .admin-panel:not(#panel-visual) input[type="search"], .admin-panel:not(#panel-visual) textarea, #dishForm input[type="text"], #dishForm input[type="search"], #dishForm textarea').forEach(field => {
       if (field.dataset.voiceReady) return;
       field.dataset.voiceReady = 'true';
       field.spellcheck = true;
@@ -933,17 +917,28 @@
       button.title = 'Preencher por voz';
       button.setAttribute('aria-label', 'Preencher este campo por voz');
       button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8"></path></svg>';
+      let activeRecognition = null;
       button.addEventListener('click', () => {
+        if (activeRecognition && button.classList.contains('listening')) { activeRecognition.stop(); return; }
         if (!SpeechRecognition) { toast('O ditado por voz não é compatível com este navegador.'); return; }
         const recognition = new SpeechRecognition();
+        activeRecognition = recognition;
         recognition.lang = 'pt-BR';
         recognition.interimResults = false;
         recognition.maxAlternatives = 1;
+        const delayDescription = field.id === 'dishDescription' || field.id === 'dishIngredients';
+        let pendingTranscript = '';
         button.classList.add('listening');
         button.title = 'Ouvindo...';
         recognition.addEventListener('result', event => {
           const transcript = normalizeAdminTranscript(event.results?.[0]?.[0]?.transcript);
           if (!transcript) return;
+          if (delayDescription) {
+            pendingTranscript = transcript;
+            button.title = 'Solte o microfone para inserir o texto';
+            button.setAttribute('aria-label', 'Texto reconhecido; toque para parar e inserir');
+          }
+          const insertTranscript = () => {
           let value = transcript;
           if (field.type === 'number') {
             const numeric = transcript.replace(/\s/g, '').replace(/\.(?=\d{3}(?:\D|$))/g, '').replace(',', '.').match(/-?\d+(?:\.\d+)?/);
@@ -965,11 +960,28 @@
           field.dispatchEvent(new Event('input', { bubbles: true }));
           field.dispatchEvent(new Event('change', { bubbles: true }));
           field.focus();
+          };
+          if (!delayDescription) insertTranscript();
         });
         recognition.addEventListener('error', event => {
           if (event.error !== 'no-speech' && event.error !== 'aborted') toast(event.error === 'not-allowed' ? 'Permita o acesso ao microfone para ditar.' : 'Não foi possível reconhecer a voz. Tente novamente.');
         });
-        recognition.addEventListener('end', () => { button.classList.remove('listening'); button.title = 'Preencher por voz'; });
+        recognition.addEventListener('end', () => {
+          button.classList.remove('listening');
+          if (delayDescription && pendingTranscript) {
+            const value = pendingTranscript;
+            if (field.value && field.selectionStart !== undefined) {
+              const start = field.selectionStart, end = field.selectionEnd;
+              field.setRangeText(`${field.value ? ' ' : ''}${value}`, start, end, 'end');
+            } else field.value = value;
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+            field.dispatchEvent(new Event('change', { bubbles: true }));
+            field.focus();
+          }
+          button.title = 'Preencher por voz';
+          button.setAttribute('aria-label', 'Preencher este campo por voz');
+          activeRecognition = null;
+        });
         try { recognition.start(); } catch (error) { button.classList.remove('listening'); if (error.name !== 'InvalidStateError') throw error; }
       });
       wrapper.append(button);
@@ -1252,7 +1264,7 @@
   const configSections=[['brand','Marca'],['hero','Imagem do topo'],['categories','Categorias'],['social','Redes sociais'],['integrations','Integrações'],['storage','Contas Google Drive'],['more','Outras opções'],['information','Informação']];
   configSubnav.innerHTML=configSections.map(([id,title],index)=>`<button type="button" class="config-subtab${index===0?' active':''}" role="tab" aria-selected="${index===0}" data-config-view="${id}"${protectedConfigViews.has(id)?' hidden':''}>${title}</button>`).join('')+'<button type="button" class="config-subtab config-lock-tab" data-config-unlock aria-pressed="false">🔒 Cadeado</button>';
   const configViews=Object.fromEntries(configSections.map(([id],index)=>{const panel=document.createElement('div');panel.className='config-view form-grid';panel.dataset.configViewPanel=id;panel.hidden=index!==0;return[id,panel];}));
-  configViews.information.innerHTML='<form id="informationForm"><p>Informações privadas do proprietário.</p><label>Anotações<textarea id="ownerNotes" rows="4" placeholder="Anotações privadas"></textarea></label><label>E-mail<input id="ownerEmail" type="email" autocomplete="off" placeholder="seu@email.com"></label><label>Endereço do GitHub<input id="ownerGithub" type="url" inputmode="url" autocomplete="off" placeholder="https://github.com/usuario"></label><label>Senhas<input id="ownerSecrets" type="password" autocomplete="new-password" placeholder="Senhas privadas"></label><button id="toggleOwnerSecrets" class="text-button" type="button" aria-pressed="false">Mostrar senhas</button><div class="form-actions"><button class="primary-button" type="submit">Salvar informações <span>✓</span></button></div></form>';
+  configViews.information.innerHTML='<form id="informationForm"><p>Informações privadas do proprietário.</p><label>Anotações<textarea id="ownerNotes" rows="4" placeholder="Anotações privadas"></textarea></label><label>E-mail<input id="ownerEmail" type="email" autocomplete="off" placeholder="seu@email.com"></label><label>Endereço do GitHub<input id="ownerGithub" type="url" inputmode="url" autocomplete="off" placeholder="https://github.com/usuario"></label><label>URL script<input id="ownerScriptUrl" type="url" inputmode="url" autocomplete="off" placeholder="https://..."></label><label>Senhas<input id="ownerSecrets" type="password" autocomplete="new-password" placeholder="Senhas privadas"></label><button id="toggleOwnerSecrets" class="text-button" type="button" aria-pressed="false">Mostrar senhas</button><div class="form-actions"><button class="primary-button" type="submit">Salvar informações <span>✓</span></button></div></form>';
   const configBrandView=configViews.brand;const configMoreView=configViews.more;
   const configFormGrid=configPanel.querySelector('.form-grid');
   configViews.social.innerHTML='<label class="wide">Instagram<input id="configInstagram" type="text" inputmode="text" placeholder="@seuperfil ou instagram.com/seuperfil"></label><label class="wide">Facebook<input id="configFacebook" type="text" inputmode="text" placeholder="@suapagina ou facebook.com/suapagina"></label><label class="wide">YouTube<input id="configYoutube" type="text" inputmode="text" placeholder="@seucanal ou youtube.com/@seucanal"></label><small class="wide">Digite a arroba ou cole o endereço do perfil. Os ícones oficiais aparecem na tela inicial quando houver um perfil salvo.</small>';
@@ -1369,7 +1381,7 @@
   adminDialog.addEventListener('close',closeProtectedConfig);
   configSubnav.addEventListener('click',event=>{
     const button=event.target.closest('[data-config-view]');if(!button)return;
-    if(button.dataset.configView==='information'){try{const saved=JSON.parse(localStorage.getItem('assisOwnerInformation')||'{}');$('#ownerNotes').value=saved.notes||'';$('#ownerEmail').value=saved.email||'';$('#ownerGithub').value=saved.github||'';$('#ownerSecrets').value=saved.secrets||'';}catch(error){console.error('Não foi possível carregar as informações privadas:',error);toast('Não foi possível carregar as informações.');return;}}
+    if(button.dataset.configView==='information'){try{const saved=JSON.parse(localStorage.getItem('assisOwnerInformation')||'{}');$('#ownerNotes').value=saved.notes||'';$('#ownerEmail').value=saved.email||'';$('#ownerGithub').value=saved.github||'';$('#ownerScriptUrl').value=saved.scriptUrl||'';$('#ownerSecrets').value=saved.secrets||'';}catch(error){console.error('Não foi possível carregar as informações privadas:',error);toast('Não foi possível carregar as informações.');return;}}
     else if(!configViews.information.hidden){$('#informationForm').reset();$('#ownerSecrets').type='password';$('#toggleOwnerSecrets').textContent='Mostrar senhas';$('#toggleOwnerSecrets').setAttribute('aria-pressed','false');}
     if(button.dataset.configView==='more'||button.dataset.configView==='categories')updateCategoryActionOptions();
     if(button.dataset.configView==='storage')void refreshDriveAccounts();
@@ -1377,7 +1389,7 @@
     configPanel.querySelectorAll('[data-config-view-panel]').forEach(panel=>{panel.hidden=panel.dataset.configViewPanel!==button.dataset.configView;});
   });
   $('#toggleOwnerSecrets').addEventListener('click',event=>{const input=$('#ownerSecrets');const visible=input.type==='text';input.type=visible?'password':'text';event.currentTarget.textContent=visible?'Mostrar senhas':'Ocultar senhas';event.currentTarget.setAttribute('aria-pressed',String(!visible));});
-  $('#informationForm').addEventListener('submit',event=>{event.preventDefault();try{localStorage.setItem('assisOwnerInformation',JSON.stringify({notes:$('#ownerNotes').value,email:$('#ownerEmail').value.trim(),github:$('#ownerGithub').value.trim(),secrets:$('#ownerSecrets').value}));toast('Informações salvas neste aparelho.');closeOwnerPanelAfterSave();}catch(error){console.error('Não foi possível salvar as informações privadas:',error);toast('Não foi possível salvar as informações.');}});
+  $('#informationForm').addEventListener('submit',event=>{event.preventDefault();try{localStorage.setItem('assisOwnerInformation',JSON.stringify({notes:$('#ownerNotes').value,email:$('#ownerEmail').value.trim(),github:$('#ownerGithub').value.trim(),scriptUrl:$('#ownerScriptUrl').value.trim(),secrets:$('#ownerSecrets').value}));toast('Informações salvas neste aparelho.');closeOwnerPanelAfterSave();}catch(error){console.error('Não foi possível salvar as informações privadas:',error);toast('Não foi possível salvar as informações.');}});
   function fillConfigForm(){
     $('#configInstagram').value=business.socialLinks?.instagram||'';
     $('#configFacebook').value=business.socialLinks?.facebook||'';
@@ -1841,7 +1853,7 @@
   for(const control of [...visualForm.querySelector('.form-grid').children]){
     if(control!==visualPageLabel)brandAppearanceFields.append(control);
   }
-  brandAppearanceFields.append(configPanel.querySelector('#visualCartEnabled').closest('label'));
+  configViews.more.append(configPanel.querySelector('#visualCartEnabled').closest('label'));
   const visualSave=visualForm.querySelector('.form-actions .primary-button');
   const visualReset=$('#resetVisual');
   const brandActions=document.createElement('div');
