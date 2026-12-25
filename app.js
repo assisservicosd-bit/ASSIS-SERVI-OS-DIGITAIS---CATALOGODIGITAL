@@ -1,9 +1,11 @@
 (() => {
   'use strict';
   // Para transferir o backend para outra conta, atualize esta URL e publique o site.
-  const FIXED_API_URL = 'https://script.google.com/macros/s/AKfycbyFqZVh88U6mjSC7uhhZvUbz6kbyfNv9hjhGD9xxbK-yQ_74gq0y-O_Nypd2r5hu1Jp/exec';
-  localStorage.setItem('AssisServiçoDigitaisApiUrl', FIXED_API_URL);
-  let API_URL = FIXED_API_URL;
+  const FIXED_API_URL = 'https://script.google.com/macros/s/AKfycbzn6qSaCH-qnPbsmElZCx_Oerlz2ueQjIVgD-9AjGVf8gN0NGbSaSP8PYDmTahg6Ac/exec';
+  const MAINTENANCE_API_KEY = 'assisMaintenanceApiUrl';
+  const savedMaintenanceApiUrl = localStorage.getItem(MAINTENANCE_API_KEY) || '';
+  let API_URL = savedMaintenanceApiUrl || FIXED_API_URL;
+  localStorage.setItem('AssisServiçoDigitaisApiUrl', API_URL);
   const PHOTO = (id) => `https://images.unsplash.com/${id}?auto=format&fit=crop&w=700&q=82`;
   const initialDishes = [
     {id:'pizza-marguerita',name:'Pizza Marguerita',category:'Pizzas clássicas',price:42,description:'Clássica combinação de molho artesanal, queijo derretido e manjericão fresco.',ingredients:'Massa de fermentação lenta, molho de tomate, muçarela, tomate e manjericão. Tamanho grande, 8 fatias.',image:PHOTO('photo-1579751626657-72bc17010498')},
@@ -149,8 +151,6 @@
   }
   applyOgPreview();
   let ownerPassword = localStorage.getItem('saborNordesteOwnerPassword') || '1410';
-  const MASTER_OWNER_PASSWORD='*5515';
-  const isOwnerCredential=value=>value===ownerPassword||value===MASTER_OWNER_PASSWORD;
   let category = 'Todos';
   let searchTerm = '';
   let cart = [];
@@ -227,6 +227,8 @@
   }, true);
   let dishRevision=0,dishSyncQueue=Promise.resolve(true),lastCatalogSyncError="",catalogSyncBusy=0;
   let catalogPending=localStorage.getItem('saborNordesteCatalogPending')==='1';
+  // Evita enviar ao sistema do cliente uma sincronização que ficou pendente no aparelho.
+  if(savedMaintenanceApiUrl){catalogPending=false;localStorage.removeItem('saborNordesteCatalogPending');}
   function markCatalogPending(value){
     catalogPending=value;
     try{if(value)localStorage.setItem('saborNordesteCatalogPending','1');else localStorage.removeItem('saborNordesteCatalogPending');}
@@ -279,7 +281,7 @@
     return dishSyncQueue;
   }
   function retryPendingCatalog(){
-    if(catalogPending&&!catalogSyncBusy&&navigator.onLine!==false){
+    if(!localStorage.getItem(MAINTENANCE_API_KEY)&&catalogPending&&!catalogSyncBusy&&navigator.onLine!==false){
       queueCatalogSync(structuredClone(dishes),dishRevision);
     }
   }
@@ -296,12 +298,7 @@
       const revision='business_'+Date.now()+'_'+Math.random().toString(36).slice(2);
       if(payload.business)payload={...payload,revision,business:{...payload.business,resetAt,categories:[...customCategories],categorySchedules:structuredClone(categorySchedules),visualSettings:{...visualSettings}}};
       else payload={...payload,revision};
-      await fetch(API_URL, {
-        method: 'POST',
-        mode: 'no-cors',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify(payload)
-      });
+      await fetch(API_URL,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(payload)});
       for(let attempt=0;attempt<40;attempt++){
         const response=await fetch(catalogEndpoint('catalogStatus',{revision}),{cache:'no-store'});
         if(!response.ok)throw new Error('Não foi possível confirmar a gravação na planilha.');
@@ -403,102 +400,6 @@
     url.searchParams.set('action',action);
     Object.entries(params).forEach(([key,value])=>url.searchParams.set(key,value));
     return url.href;
-  }
-  function dailyAudioDay(){
-    const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(part=>[part.type,part.value]));
-    return `${parts.year}-${parts.month}-${parts.day}`;
-  }
-  const dailyAudioPlayer=$('#dailyAudio'),dailyAudioPlayButton=$('#dailyAudioPlay');
-  const backgroundMusicPlayer=$('#backgroundMusicAudio'),backgroundMusicPlayButton=$('#backgroundMusicPlay');
-  let dailyVoicePlaying=false,backgroundMusicPlaylist=[],backgroundMusicObjectUrls=[],backgroundMusicTrackIndex=0;
-  function setBackgroundMusicPlaylist(tracks){
-    stopBackgroundMusic();
-    backgroundMusicPlaylist=[...tracks];
-    if(!backgroundMusicPlaylist.length)return;
-    backgroundMusicTrackIndex=0;backgroundMusicPlayer.loop=false;backgroundMusicPlayer.volume=0.02;
-    backgroundMusicObjectUrls=backgroundMusicPlaylist.map(track=>URL.createObjectURL(track));
-    backgroundMusicPlayer.src=backgroundMusicObjectUrls[0];
-    backgroundMusicPlayButton.hidden=true;
-  }
-  function stopBackgroundMusic(){
-    backgroundMusicPlayer.pause();backgroundMusicPlayer.removeAttribute('src');backgroundMusicPlayer.load();
-    backgroundMusicObjectUrls.forEach(url=>URL.revokeObjectURL(url));backgroundMusicObjectUrls=[];backgroundMusicPlaylist=[];backgroundMusicTrackIndex=0;backgroundMusicPlayButton.hidden=true;
-  }
-  backgroundMusicPlayer.addEventListener('ended',()=>{
-    if(!backgroundMusicObjectUrls.length)return;
-    backgroundMusicTrackIndex=(backgroundMusicTrackIndex+1)%backgroundMusicObjectUrls.length;
-    backgroundMusicPlayer.src=backgroundMusicObjectUrls[backgroundMusicTrackIndex];
-    void startBackgroundMusic();
-  });
-  async function startBackgroundMusic(){
-    if(!backgroundMusicPlayer.src)return;
-    backgroundMusicPlayer.volume=dailyVoicePlaying?0.01:0.02;
-    try{await backgroundMusicPlayer.play();backgroundMusicPlayButton.hidden=true;}
-    catch(error){backgroundMusicPlayButton.hidden=false;}
-  }
-  backgroundMusicPlayButton.addEventListener('click',()=>{void startBackgroundMusic();});
-  async function loadBackgroundMusic(){
-    try{
-      const response=await fetch(catalogEndpoint('backgroundMusic'),{cache:'no-store'});
-      if(!response.ok)return;
-      const result=await response.json();
-      if(!result.available||!Array.isArray(result.tracks)||!result.tracks.length){$('#removeBackgroundMusic').hidden=true;renderSavedBackgroundMusic([]);stopBackgroundMusic();return;}
-      $('#removeBackgroundMusic').hidden=false;
-      renderSavedBackgroundMusic(result.tracks);
-      const tracks=[];
-      for(let trackIndex=0;trackIndex<result.tracks.length;trackIndex++){
-        const track=result.tracks[trackIndex];
-        if(!Number.isInteger(track.parts)||track.parts<1)throw new Error('A playlist de música está incompleta.');
-        const audioParts=[];
-        for(let index=0;index<track.parts;index++){
-          const partResponse=await fetch(catalogEndpoint('backgroundMusicPart',{track:trackIndex,index}),{cache:'no-store'});
-          if(!partResponse.ok)throw new Error('Uma parte da música não carregou.');
-          const part=await partResponse.json();
-          if(!part.data?.startsWith('data:audio/'))throw new Error(part.error||'Uma parte da música não carregou.');
-          const separator=part.data.indexOf(','),mimeType=part.data.slice(5,separator).split(';')[0];
-          const bytes=Uint8Array.from(atob(part.data.slice(separator+1)),character=>character.charCodeAt(0));
-          audioParts.push(new Blob([bytes],{type:mimeType}));
-        }
-        tracks.push(new Blob(audioParts,{type:track.mimeType||audioParts[0]?.type||'audio/mpeg'}));
-      }
-      setBackgroundMusicPlaylist(tracks);
-    }catch(error){console.error('Não foi possível carregar a música de fundo:',error);}
-  }
-  async function playDailyAudio(){
-    const day=dailyAudioDay();
-    try{
-      const response=await fetch(catalogEndpoint('dailyAudio',{day}),{cache:'no-store'});
-      if(!response.ok){void startBackgroundMusic();return;}
-      const result=await response.json();
-      if(!result.available){dailyAudioPlayButton.hidden=true;void startBackgroundMusic();return;}
-      if(!Number.isInteger(result.parts)||result.parts<1)return;
-      const audioParts=[];
-      for(let index=0;index<result.parts;index++){
-        const partResponse=await fetch(catalogEndpoint('dailyAudioPart',{day,index}),{cache:'no-store'});
-        if(!partResponse.ok)throw new Error('Uma parte do áudio não carregou.');
-        const part=await partResponse.json();
-        if(!part.data?.startsWith('data:audio/'))throw new Error(part.error||'Uma parte do áudio não carregou.');
-        const separator=part.data.indexOf(',');
-        const mimeType=part.data.slice(5,separator).split(';')[0];
-        const bytes=Uint8Array.from(atob(part.data.slice(separator+1)),character=>character.charCodeAt(0));
-        audioParts.push(new Blob([bytes],{type:mimeType}));
-      }
-      const assembledAudio=new Blob(audioParts,{type:result.mimeType||audioParts[0]?.type||'audio/webm'});
-      if(dailyAudioPlayer.dataset.objectUrl)URL.revokeObjectURL(dailyAudioPlayer.dataset.objectUrl);
-      dailyAudioPlayer.dataset.objectUrl=URL.createObjectURL(assembledAudio);
-      dailyAudioPlayer.src=dailyAudioPlayer.dataset.objectUrl;
-      dailyAudioPlayer.addEventListener('ended',()=>{dailyVoicePlaying=false;void startBackgroundMusic();},{once:true});
-      void startBackgroundMusic();
-      const play=async()=>{
-        dailyVoicePlaying=true;backgroundMusicPlayer.volume=0.01;
-        try{
-          await dailyAudioPlayer.play();
-          dailyAudioPlayButton.hidden=true;
-        }catch(error){dailyVoicePlaying=false;backgroundMusicPlayer.volume=0.02;dailyAudioPlayButton.hidden=false;}
-      };
-      dailyAudioPlayButton.addEventListener('click',play);
-      await play();
-    }catch(error){console.error('Não foi possível carregar o recado de voz de hoje:',error);void startBackgroundMusic();}
   }
   function pumpDriveImages(){
     while(activeDriveImages<5&&driveImageQueue.length){
@@ -931,24 +832,19 @@
   const dishPanel=$('#panel-dishes');
   const dishAdminTabs=document.createElement('div');
   dishAdminTabs.className='dish-admin-tabs';
-  dishAdminTabs.innerHTML='<button type="button" class="active" data-dish-view="form">Cadastrar produto</button><button type="button" data-dish-view="products">Produtos cadastrados</button><button type="button" data-dish-view="audio">Áudio</button>';
+  dishAdminTabs.innerHTML='<button type="button" class="active" data-dish-view="form">Cadastrar produto</button><button type="button" data-dish-view="products">Produtos cadastrados</button>';
   const dishFormView=document.createElement('div');
   dishFormView.className='dish-admin-view';
   const dishProductsView=document.createElement('div');
   dishProductsView.className='dish-admin-view';
   dishProductsView.hidden=true;
-  const dishAudioView=document.createElement('section');
-  dishAudioView.className='dish-admin-view audio-admin-view';
-  dishAudioView.hidden=true;
-  dishAudioView.innerHTML='<section class="audio-admin-card"><h3>Recado de voz do dia</h3><p>Grave um recado. Depois você pode ouvir e decidir se quer enviar ao Google Drive.</p><button type="button" class="primary-button" id="recordDailyAudio">Gravar áudio</button><audio id="dailyVoicePreview" controls preload="none" hidden></audio><div class="audio-admin-actions" id="dailyVoiceActions" hidden><button type="button" class="primary-button" id="saveDailyVoice">Salvar recado no Google Drive</button><button type="button" class="text-button" id="discardDailyVoice">Gravar novamente</button></div><div class="audio-admin-actions"><button type="button" class="text-button" id="removeDailyVoice">Apagar recado do Google Drive</button></div><p id="dailyVoiceStatus" class="audio-admin-status" aria-live="polite"></p></section><section class="audio-admin-card"><h3>Música de fundo</h3><p>Escolha até quatro músicas para tocar em sequência, bem baixinho, enquanto a página estiver aberta. Você pode ouvir cada uma antes de salvar.</p><h4 class="background-music-list-title">Playlist salva</h4><div id="backgroundMusicSavedList" class="background-music-saved-list" aria-live="polite"></div><label>Selecionar até 4 arquivos de áudio<input id="backgroundMusicFile" type="file" accept="audio/*" multiple></label><div id="backgroundMusicPreviews" class="background-music-previews"></div><div class="audio-admin-actions"><button type="button" class="primary-button" id="saveBackgroundMusic" disabled>Salvar playlist no Google Drive</button><button type="button" class="text-button" id="removeBackgroundMusic" hidden>Apagar músicas do Google Drive</button></div><p id="backgroundMusicStatus" class="audio-admin-status" aria-live="polite"></p></section>';
   dishFormView.append($('#dishForm'));
   dishProductsView.append($('#adminList'));
-  dishPanel.replaceChildren(dishAdminTabs,dishFormView,dishProductsView,dishAudioView);
+  dishPanel.replaceChildren(dishAdminTabs,dishFormView,dishProductsView);
   function setDishAdminView(view){
     const showProducts=view==='products';
-    dishFormView.hidden=view!=='form';
+    dishFormView.hidden=showProducts;
     dishProductsView.hidden=!showProducts;
-    dishAudioView.hidden=view!=='audio';
     dishAdminTabs.querySelectorAll('[data-dish-view]').forEach(button=>{
       const active=button.dataset.dishView===view;
       button.classList.toggle('active',active);
@@ -957,179 +853,6 @@
     if(showProducts){adminDialog.scrollTop=0;renderAdmin();}
     updateAdminBackToTop();
   }
-  let dailyAudioRecorder=null,dailyAudioStream=null,dailyAudioChunks=[],dailyAudioRecordingFailed=false,dailyVoicePreviewBlob=null,dailyVoicePreviewUrl='';
-  const dailyAudioRecordButton=$('#recordDailyAudio'),dailyVoicePreview=$('#dailyVoicePreview'),dailyVoiceActions=$('#dailyVoiceActions'),dailyVoiceStatus=$('#dailyVoiceStatus');
-  const readAudioDataUrl=blob=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error('Não foi possível preparar o áudio.'));reader.readAsDataURL(blob);});
-  async function uploadAudioInParts(blob,action,extra,statusElement){
-    const chunkSize=4*1024*1024,totalParts=Math.ceil(blob.size/chunkSize);
-    for(let index=0;index<totalParts;index++){
-      const part=blob.slice(index*chunkSize,Math.min(blob.size,(index+1)*chunkSize),blob.type||'audio/webm');
-      const audio=await readAudioDataUrl(part);
-      const revision='audio_'+Date.now()+'_'+index+'_'+Math.random().toString(36).slice(2);
-      const trackLabel=Number.isInteger(extra.trackIndex)?`Música ${extra.trackIndex+1} de ${extra.trackCount}: `:'';
-      statusElement.textContent=`${trackLabel}enviando parte ${index+1} de ${totalParts} para o Google Drive…`;
-      await fetch(API_URL,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action,revision,index,totalParts,audio,...extra})});
-      let status;
-      for(let attempt=0;attempt<120;attempt++){
-        const response=await fetch(catalogEndpoint('catalogStatus',{revision}),{cache:'no-store'});
-        if(!response.ok)throw new Error('Não foi possível confirmar o salvamento do áudio.');
-        status=await response.json();
-        if(status.status==='ok')break;
-        if(status.status==='error'||status.status==='invalid')throw new Error(status.message||'O Apps Script não conseguiu guardar o áudio.');
-        await new Promise(resolve=>setTimeout(resolve,1000));
-      }
-      if(status?.status!=='ok')throw new Error(`O salvamento da parte ${index+1} demorou demais. Tente novamente.`);
-    }
-  }
-  function clearDailyVoicePreview(){
-    if(dailyVoicePreviewUrl)URL.revokeObjectURL(dailyVoicePreviewUrl);
-    dailyVoicePreviewUrl='';dailyVoicePreview.removeAttribute('src');dailyVoicePreview.hidden=true;dailyVoiceActions.hidden=true;dailyVoicePreviewBlob=null;
-  }
-  dailyAudioRecordButton.addEventListener('click',async()=>{
-    if(dailyAudioRecorder?.state==='recording'){dailyAudioRecordButton.textContent='Finalizando gravação…';dailyAudioRecordButton.disabled=true;dailyAudioRecorder.stop();return;}
-    if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){dailyVoiceStatus.textContent='Este navegador não permite gravar áudio. Abra o site em um navegador atualizado.';return;}
-    clearDailyVoicePreview();
-    dailyAudioRecordButton.disabled=true;dailyAudioRecordButton.textContent='Aguardando microfone…';dailyVoiceStatus.textContent='Permita o acesso ao microfone para começar a gravar.';
-    try{
-      dailyAudioStream=await navigator.mediaDevices.getUserMedia({audio:true});
-      const mimeType=['audio/webm;codecs=opus','audio/mp4','audio/ogg;codecs=opus'].find(type=>MediaRecorder.isTypeSupported(type));
-      dailyAudioRecorder=mimeType?new MediaRecorder(dailyAudioStream,{mimeType}):new MediaRecorder(dailyAudioStream);
-      dailyAudioChunks=[];dailyAudioRecordingFailed=false;
-      dailyAudioRecorder.addEventListener('dataavailable',event=>{if(event.data?.size)dailyAudioChunks.push(event.data);});
-      dailyAudioRecorder.addEventListener('error',()=>{dailyAudioRecordingFailed=true;dailyAudioStream?.getTracks().forEach(track=>track.stop());dailyAudioRecorder=null;dailyAudioStream=null;dailyAudioRecordButton.disabled=false;dailyAudioRecordButton.textContent='Gravar áudio';dailyVoiceStatus.textContent='A gravação falhou. Verifique a permissão do microfone e tente novamente.';},{once:true});
-      dailyAudioRecorder.addEventListener('stop',()=>{
-        const recorder=dailyAudioRecorder;
-        if(dailyAudioRecordingFailed){dailyAudioRecordingFailed=false;dailyAudioStream?.getTracks().forEach(track=>track.stop());dailyAudioStream=null;dailyAudioRecorder=null;dailyAudioChunks=[];dailyAudioRecordButton.disabled=false;dailyAudioRecordButton.textContent='Gravar áudio';return;}
-        dailyVoicePreviewBlob=new Blob(dailyAudioChunks,{type:recorder?.mimeType||'audio/webm'});
-        dailyAudioStream?.getTracks().forEach(track=>track.stop());dailyAudioStream=null;dailyAudioRecorder=null;dailyAudioChunks=[];
-        dailyAudioRecordButton.disabled=false;dailyAudioRecordButton.textContent='Gravar áudio';
-        if(!dailyVoicePreviewBlob.size){dailyVoiceStatus.textContent='Nenhum áudio foi gravado. Tente novamente.';return;}
-        dailyVoicePreviewUrl=URL.createObjectURL(dailyVoicePreviewBlob);dailyVoicePreview.src=dailyVoicePreviewUrl;dailyVoicePreview.hidden=false;dailyVoiceActions.hidden=false;
-        dailyVoiceStatus.textContent='Ouça a prévia. O áudio só será enviado ao Drive quando você tocar em Salvar recado.';
-      },{once:true});
-      dailyAudioRecorder.start();dailyAudioRecordButton.disabled=false;dailyAudioRecordButton.textContent='Parar gravação';
-      dailyVoiceStatus.textContent='Gravando… Toque em “Parar gravação” para ouvir a prévia.';
-    }catch(error){dailyAudioStream?.getTracks().forEach(track=>track.stop());dailyAudioStream=null;dailyAudioRecorder=null;dailyAudioRecordButton.disabled=false;dailyAudioRecordButton.textContent='Gravar áudio';dailyVoiceStatus.textContent=error.name==='NotAllowedError'?'Permita o acesso ao microfone para gravar o áudio.':'Não foi possível iniciar a gravação. Confira o microfone e tente novamente.';}
-  });
-  $('#saveDailyVoice').addEventListener('click',async event=>{
-    const button=event.currentTarget;
-    if(!dailyVoicePreviewBlob)return;
-    button.disabled=true;
-    try{
-      await uploadAudioInParts(dailyVoicePreviewBlob,'saveDailyAudioPart',{day:dailyAudioDay()},dailyVoiceStatus);
-      dailyVoiceStatus.textContent='Recado salvo no Google Drive para hoje. Ele será apagado no dia seguinte.';
-      dailyVoiceActions.hidden=true;
-      toast('Recado de voz salvo para hoje.');
-    }catch(error){dailyVoiceStatus.textContent=error.message||'Não foi possível salvar o recado.';}
-    finally{button.disabled=false;}
-  });
-  $('#discardDailyVoice').addEventListener('click',()=>{clearDailyVoicePreview();dailyAudioRecordButton.click();});
-  $('#removeDailyVoice').addEventListener('click',async event=>{
-    const button=event.currentTarget;
-    if(!window.confirm('Apagar o recado de voz salvo no Google Drive?'))return;
-    button.disabled=true;dailyVoiceStatus.textContent='Apagando recado do Google Drive…';
-    try{
-      const revision='voice_remove_'+Date.now()+'_'+Math.random().toString(36).slice(2);
-      await fetch(API_URL,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'removeDailyAudio',revision})});
-      let status;
-      for(let attempt=0;attempt<60;attempt++){
-        const response=await fetch(catalogEndpoint('catalogStatus',{revision}),{cache:'no-store'});status=await response.json();
-        if(status.status==='ok')break;
-        if(status.status==='error'||status.status==='invalid')throw new Error(status.message||'Não foi possível apagar o recado.');
-        await new Promise(resolve=>setTimeout(resolve,500));
-      }
-      if(status?.status!=='ok')throw new Error('A remoção do recado demorou demais.');
-      dailyAudioPlayer.pause();dailyAudioPlayer.removeAttribute('src');dailyAudioPlayer.load();dailyVoicePlaying=false;dailyAudioPlayButton.hidden=true;
-      if(dailyAudioPlayer.dataset.objectUrl){URL.revokeObjectURL(dailyAudioPlayer.dataset.objectUrl);delete dailyAudioPlayer.dataset.objectUrl;}
-      clearDailyVoicePreview();dailyVoiceStatus.textContent='Recado apagado do Google Drive.';void startBackgroundMusic();toast('Recado de voz apagado.');
-    }catch(error){dailyVoiceStatus.textContent=error.message||'Não foi possível apagar o recado.';}
-    finally{button.disabled=false;}
-  });
-  const backgroundMusicInput=$('#backgroundMusicFile'),backgroundMusicPreviews=$('#backgroundMusicPreviews'),backgroundMusicSavedList=$('#backgroundMusicSavedList'),backgroundMusicStatus=$('#backgroundMusicStatus'),saveBackgroundMusicButton=$('#saveBackgroundMusic');
-  function renderSavedBackgroundMusic(tracks){
-    if(!backgroundMusicSavedList)return;
-    backgroundMusicSavedList.innerHTML=tracks.length?tracks.map((track,index)=>`<div class="background-music-saved-item"><span><b>${index+1}.</b> ${esc(track.name||`Música ${index+1}`)}</span><button type="button" class="background-music-delete" data-remove-background-track="${index}" aria-label="Apagar ${esc(track.name||`Música ${index+1}`)}" title="Apagar esta música">×</button></div>`).join(''):'<p class="background-music-empty">Nenhuma música salva.</p>';
-  }
-  let selectedBackgroundMusic=[],backgroundMusicPreviewUrls=[];
-  backgroundMusicInput.addEventListener('change',()=>{
-    const selected=Array.from(backgroundMusicInput.files||[]);
-    selectedBackgroundMusic=selected.slice(0,4);
-    backgroundMusicPreviewUrls.forEach(url=>URL.revokeObjectURL(url));backgroundMusicPreviewUrls=[];backgroundMusicPreviews.replaceChildren();
-    if(selected.length>4)backgroundMusicStatus.textContent='Você pode salvar até quatro músicas. As quatro primeiras foram selecionadas.';
-    else backgroundMusicStatus.textContent=selectedBackgroundMusic.length?'Ouça as prévias. Ao salvar, a playlist atual do Drive será substituída.':'';
-    selectedBackgroundMusic.forEach((file,index)=>{
-      const item=document.createElement('div');item.className='background-music-preview-item';
-      const label=document.createElement('strong');label.textContent=`${index+1}. ${file.name}`;
-      const player=document.createElement('audio');player.controls=true;player.preload='none';player.volume=0.05;
-      const url=URL.createObjectURL(file);backgroundMusicPreviewUrls.push(url);player.src=url;
-      item.append(label,player);backgroundMusicPreviews.append(item);
-    });
-    saveBackgroundMusicButton.disabled=!selectedBackgroundMusic.length;
-  });
-  saveBackgroundMusicButton.addEventListener('click',async()=>{
-    if(!selectedBackgroundMusic.length)return;
-    const musicFiles=[...selectedBackgroundMusic];
-    saveBackgroundMusicButton.disabled=true;backgroundMusicInput.disabled=true;
-    try{
-      const uploadId='music_'+Date.now()+'_'+Math.random().toString(36).slice(2);
-      for(let trackIndex=0;trackIndex<musicFiles.length;trackIndex++){
-        await uploadAudioInParts(musicFiles[trackIndex],'saveBackgroundMusicPart',{uploadId,trackIndex,trackCount:musicFiles.length,trackName:musicFiles[trackIndex].name},backgroundMusicStatus);
-      }
-      backgroundMusicStatus.textContent=`Playlist com ${musicFiles.length} ${musicFiles.length===1?'música salva':'músicas salvas'} no Google Drive.`;
-      $('#removeBackgroundMusic').hidden=false;
-      renderSavedBackgroundMusic(musicFiles.map(file=>({name:file.name})));
-      setBackgroundMusicPlaylist(musicFiles);
-      void startBackgroundMusic();
-      selectedBackgroundMusic=[];backgroundMusicInput.value='';
-      backgroundMusicPreviewUrls.forEach(url=>URL.revokeObjectURL(url));backgroundMusicPreviewUrls=[];backgroundMusicPreviews.replaceChildren();
-      toast('Playlist de fundo atualizada.');
-    }catch(error){backgroundMusicStatus.textContent=error.message||'Não foi possível salvar a música.';}
-    finally{backgroundMusicInput.disabled=false;saveBackgroundMusicButton.disabled=!selectedBackgroundMusic.length;}
-  });
-  $('#removeBackgroundMusic').addEventListener('click',async event=>{
-    const button=event.currentTarget;
-    if(!window.confirm('Apagar a música de fundo do Google Drive?'))return;
-    button.disabled=true;backgroundMusicStatus.textContent='Apagando música do Google Drive…';
-    try{
-      const revision='music_remove_'+Date.now()+'_'+Math.random().toString(36).slice(2);
-      await fetch(API_URL,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'removeBackgroundMusic',revision})});
-      let status;
-      for(let attempt=0;attempt<60;attempt++){
-        const response=await fetch(catalogEndpoint('catalogStatus',{revision}),{cache:'no-store'});status=await response.json();
-        if(status.status==='ok')break;
-        if(status.status==='error'||status.status==='invalid')throw new Error(status.message||'Não foi possível apagar a música.');
-        await new Promise(resolve=>setTimeout(resolve,500));
-      }
-      if(status?.status!=='ok')throw new Error('A remoção da música demorou demais.');
-      stopBackgroundMusic();button.hidden=true;backgroundMusicStatus.textContent='Playlist de músicas apagada do Google Drive.';toast('Músicas removidas.');
-    }catch(error){backgroundMusicStatus.textContent=error.message||'Não foi possível apagar a música.';}
-    finally{button.disabled=false;}
-  });
-  backgroundMusicSavedList.addEventListener('click',async event=>{
-    const button=event.target.closest('[data-remove-background-track]');
-    if(!button)return;
-    const trackIndex=Number(button.dataset.removeBackgroundTrack);
-    const trackName=button.closest('.background-music-saved-item')?.querySelector('span')?.textContent?.replace(/^\d+\.\s*/, '')||`Música ${trackIndex+1}`;
-    const password=await requestPassword(`Digite a senha da área restrita para apagar “${trackName}”.`);
-    if(password===null)return;
-    button.disabled=true;backgroundMusicStatus.textContent=`Apagando “${trackName}” do Google Drive…`;
-    try{
-      const revision='music_track_remove_'+Date.now()+'_'+Math.random().toString(36).slice(2);
-      await fetch(API_URL,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'removeBackgroundMusicTrack',trackIndex,revision})});
-      let status;
-      for(let attempt=0;attempt<60;attempt++){
-        const response=await fetch(catalogEndpoint('catalogStatus',{revision}),{cache:'no-store'});status=await response.json();
-        if(status.status==='ok')break;
-        if(status.status==='error'||status.status==='invalid')throw new Error(status.message||'Não foi possível apagar esta música.');
-        await new Promise(resolve=>setTimeout(resolve,500));
-      }
-      if(status?.status!=='ok')throw new Error('A remoção da música demorou demais.');
-      backgroundMusicStatus.textContent=`“${trackName}” foi apagada da playlist.`;
-      await loadBackgroundMusic();
-      if(backgroundMusicPlaylist.length)void startBackgroundMusic();
-      toast('Música removida da playlist.');
-    }catch(error){backgroundMusicStatus.textContent=error.message||'Não foi possível apagar esta música.';button.disabled=false;}
-  });
   dishAdminTabs.setAttribute('role','tablist');
   dishAdminTabs.querySelectorAll('[data-dish-view]').forEach(button=>{button.setAttribute('role','tab');button.setAttribute('aria-selected',String(button.dataset.dishView==='form'));button.addEventListener('click',()=>setDishAdminView(button.dataset.dishView));});
   adminSearchBox.className='admin-search-box';
@@ -1359,35 +1082,59 @@
   $('#specialFeature').addEventListener('click',event=>{const feature=event.currentTarget;if(feature.dataset.food)activateDish(feature.dataset.food);});
   $('#foodGrid').addEventListener('keydown',event=>{if((event.key==='Enter'||event.key===' ')&&event.target.matches('[data-food]')){event.preventDefault();activateDish(event.target.dataset.food);}});
   $('#dishCategory').addEventListener('change',updateAffiliateField);
+  function updateMaintenanceLoginControls(){const activeUrl=localStorage.getItem(MAINTENANCE_API_KEY)||'';$('#maintenanceScriptUrl').value=activeUrl;$('#maintenanceSystemStatus').textContent=activeUrl?'Modo de manutenção ativo: as alterações são enviadas para o sistema conectado.':'Conectado ao seu sistema principal.';$('#returnOwnSystem').hidden=!activeUrl;}
+  $('#openMaintenanceAccess').addEventListener('click',()=>{if($('#ownerPassword').value!=='*5515'){$('#loginError').textContent='Digite a senha mestre no teclado para abrir a manutenção.';return;}$('#ownerPassword').value='';$('#loginError').textContent='';$('#loginDialog').close();updateMaintenanceLoginControls();$('#maintenanceDialog').showModal();});
+  $('#maintenanceDialog [data-maintenance-close]').addEventListener('click',()=>$('#maintenanceDialog').close());
   $('#ownerButton').addEventListener('click',()=>{$('#loginError').textContent='';$('#ownerPassword').value='';$('#loginDialog').showModal();setTimeout(()=>$('#ownerPassword').focus(),50);});
   $('#numericKeypad').addEventListener('click',event=>{const key=event.target.closest('[data-key]')?.dataset.key;if(!key)return;const input=$('#ownerPassword');if(key==='clear')input.value='';else if(key==='delete')input.value=input.value.slice(0,-1);else input.value+=key;input.dispatchEvent(new Event('input',{bubbles:true}));$('#loginError').textContent='';});
-  function requestPassword(message,validator=isOwnerCredential){return new Promise(resolve=>{const dialog=$('#confirmPasswordDialog'),form=$('#confirmPasswordForm'),input=$('#confirmPasswordInput'),error=$('#confirmPasswordError');$('#confirmPasswordMessage').textContent=message;input.value='';error.textContent='';const finish=value=>{form.removeEventListener('submit',submit);dialog.removeEventListener('close',cancel);dialog.close();resolve(value);};const submit=event=>{event.preventDefault();if(!validator(input.value)){error.textContent='Senha incorreta. Tente novamente.';input.value='';return;}finish(input.value);};const cancel=()=>{form.removeEventListener('submit',submit);dialog.removeEventListener('close',cancel);resolve(null);};form.addEventListener('submit',submit);dialog.addEventListener('close',cancel);$('#confirmPasswordKeypad').onclick=event=>{const key=event.target.closest('[data-confirm-key]')?.dataset.confirmKey;if(!key)return;if(key==='clear')input.value='';else if(key==='delete')input.value=input.value.slice(0,-1);else input.value+=key;error.textContent='';};$('#confirmPasswordDialog [data-password-cancel]').onclick=()=>dialog.close();dialog.showModal();setTimeout(()=>input.focus(),50);});}
-  $('#showProjectScript').addEventListener('click',async()=>{
+  function requestPassword(message,validator=value=>value===ownerPassword){return new Promise(resolve=>{const dialog=$('#confirmPasswordDialog'),form=$('#confirmPasswordForm'),input=$('#confirmPasswordInput'),error=$('#confirmPasswordError'),keypad=$('#confirmPasswordKeypad');$('#confirmPasswordMessage').textContent=message;input.value='';error.textContent='';if(!keypad.querySelector('[data-confirm-key="*"]')){const star=document.createElement('button');star.type='button';star.dataset.confirmKey='*';star.textContent='*';star.setAttribute('aria-label','Asterisco');keypad.append(star);}const finish=value=>{form.removeEventListener('submit',submit);dialog.removeEventListener('close',cancel);dialog.close();resolve(value);};const submit=event=>{event.preventDefault();if(!validator(input.value)){error.textContent='Senha incorreta. Tente novamente.';input.value='';return;}finish(input.value);};const cancel=()=>{form.removeEventListener('submit',submit);dialog.removeEventListener('close',cancel);resolve(null);};form.addEventListener('submit',submit);dialog.addEventListener('close',cancel);keypad.onclick=event=>{const key=event.target.closest('[data-confirm-key]')?.dataset.confirmKey;if(!key)return;if(key==='clear')input.value='';else if(key==='delete')input.value=input.value.slice(0,-1);else input.value+=key;error.textContent='';};$('#confirmPasswordDialog [data-password-cancel]').onclick=()=>dialog.close();dialog.showModal();setTimeout(()=>input.focus(),50);});}
+  const loginKeypad=$('#numericKeypad');
+  if(loginKeypad){
+    loginKeypad.style.gridTemplateColumns='repeat(4,minmax(0,1fr))';
+    const loginPositions={'1':[1,1],'2':[1,2],'3':[1,3],'4':[2,1],'5':[2,2],'6':[2,3],'7':[3,1],'8':[3,2],'9':[3,3],'clear':[4,1],'0':[4,2],'delete':[4,4]};
+    Object.entries(loginPositions).forEach(([key,[row,column]])=>{const button=loginKeypad.querySelector(`[data-key="${key}"]`);if(button){button.style.gridRow=String(row);button.style.gridColumn=String(column);}});
+    if(!loginKeypad.querySelector('[data-key="*"]')){const star=document.createElement('button');star.type='button';star.dataset.key='*';star.textContent='*';star.setAttribute('aria-label','Asterisco');loginKeypad.append(star);}
+    const loginStar=loginKeypad.querySelector('[data-key="*"]');if(loginStar){loginStar.style.gridRow='4';loginStar.style.gridColumn='3';}
+    if(!$('#showProjectScript')){const button=document.createElement('button');button.type='button';button.id='showProjectScript';button.textContent='Script';button.setAttribute('aria-label','Abrir URL do script');button.style.background='#a83220';button.style.color='#fff';button.style.fontSize='12px';loginKeypad.append(button);}
+    const scriptButton=$('#showProjectScript');if(scriptButton){scriptButton.style.gridRow='1';scriptButton.style.gridColumn='4';}
+  }
+  function createProjectScriptDialog(){
+    let dialog=$('#projectScriptDialog');
+    if(!dialog){dialog=document.createElement('dialog');dialog.id='projectScriptDialog';dialog.className='dialog small-dialog';document.body.append(dialog);}
+    if(!dialog.querySelector('#projectScriptUrl')||!dialog.querySelector('#projectScriptStatus')||!dialog.querySelector('#copyProjectScript'))dialog.innerHTML='<button type="button" class="close-button" aria-label="Fechar">×</button><div class="dialog-body"><span class="eyebrow dark">SCRIPT DO PROJETO</span><h2>URL do script</h2><p id="projectScriptStatus" role="status"></p><input id="projectScriptUrl" type="url" readonly aria-label="URL do Apps Script"><button type="button" class="primary-button" id="copyProjectScript">Copiar URL</button></div>';
+    const closeButton=dialog.querySelector('[data-script-close],.close-button'),copyButton=dialog.querySelector('#copyProjectScript');
+    if(closeButton)closeButton.onclick=event=>{event.preventDefault();dialog.close();};
+    dialog.onclick=event=>{if(event.target===dialog)dialog.close();};
+    copyButton.onclick=async()=>{
+      const field=dialog.querySelector('#projectScriptUrl'),status=dialog.querySelector('#projectScriptStatus');
+      let copied=false;
+      try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(field.value);copied=true;}}catch(error){}
+      if(!copied){field.focus();field.select();try{copied=Boolean(document.execCommand&&document.execCommand('copy'));}catch(error){copied=false;}}
+      if(copied){status.textContent='URL copiado.';toast('URL do script copiado.');}
+      else status.textContent='O URL está selecionado. Toque e segure para copiar.';
+    };
+    return dialog;
+  }
+  $('#numericKeypad').addEventListener('click',async event=>{
+    if(!event.target.closest('#showProjectScript'))return;
     const entered=await requestPassword('Digite a senha completa *1410* para revelar o URL do script.',value=>String(value||'').replace(/\s/g,'')==='*1410*');
     if(entered===null)return;
-    const dialog=$('#projectScriptDialog'),content=$('#projectScriptUrl'),status=$('#projectScriptStatus'),copyButton=$('#copyProjectScript');
+    let information={};try{information=JSON.parse(localStorage.getItem('assisOwnerInformation')||'{}');}catch(error){}
+    const dialog=createProjectScriptDialog(),field=dialog.querySelector('#projectScriptUrl'),status=dialog.querySelector('#projectScriptStatus'),copy=dialog.querySelector('#copyProjectScript');
+    field.value=String(information.scriptUrl||'').trim();copy.disabled=!field.value;status.textContent=field.value?'URL local disponível. Verificando a planilha…':'Buscando o URL na planilha…';if(!dialog.open)dialog.showModal();
     try{
-      const saved=JSON.parse(localStorage.getItem('assisOwnerInformation')||'{}');
-      content.value=String(saved.scriptUrl||'').trim();copyButton.disabled=!content.value;
-      status.textContent=content.value?'URL carregado. Toque em Copiar URL para copiar.':'Nenhum URL está salvo na aba Informação.';
-    }catch(error){content.value='';copyButton.disabled=true;status.textContent='Não foi possível carregar o URL salvo.';}
-    dialog.showModal();
-  });
-  $('#projectScriptDialog [data-script-close]').addEventListener('click',()=>$('#projectScriptDialog').close());
-  $('#projectScriptDialog').addEventListener('click',event=>{if(event.target===event.currentTarget)event.currentTarget.close();});
-  $('#copyProjectScript').addEventListener('click',async()=>{
-    const content=$('#projectScriptUrl'),status=$('#projectScriptStatus');
-    try{
-      if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(content.value);
-      else{content.focus();content.select();if(!document.execCommand('copy'))throw new Error('copy failed');content.setSelectionRange(0,0);}
-      status.textContent='URL copiado.';toast('URL do script copiado.');
-    }catch(error){status.textContent='Não foi possível copiar automaticamente. Selecione o URL e copie manualmente.';content.focus();content.select();}
+      const response=await fetch(catalogEndpoint('ownerInformation',{code:'*1410*'}),{cache:'no-store'});
+      if(!response.ok)throw new Error('A planilha não respondeu.');
+      const result=await response.json();
+      if(result.available&&result.information){information={...information,...result.information,secrets:information.secrets||''};localStorage.setItem('assisOwnerInformation',JSON.stringify(information));field.value=String(information.scriptUrl||'').trim();copy.disabled=!field.value;status.textContent=field.value?'URL carregado. Toque em Copiar URL para copiar.':'Nenhum URL está salvo na aba Informação.';}
+      else status.textContent=field.value?'URL local disponível. Toque em Copiar URL para copiar.':'Nenhum URL está salvo na aba Informação.';
+    }catch(error){console.error('Não foi possível carregar o URL da planilha:',error);status.textContent=field.value?'URL local disponível. Toque em Copiar URL para copiar.':'Não foi possível carregar o URL. Confira a conexão e tente novamente.';}
   });
   let passwordKeypadTarget=$('#currentPassword');
   ['#currentPassword','#newPassword','#confirmPassword'].forEach(selector=>$(selector).addEventListener('focus',event=>{passwordKeypadTarget=event.currentTarget;}));
   $('#passwordNumericKeypad').addEventListener('click',event=>{const key=event.target.closest('[data-password-key]')?.dataset.passwordKey;if(!key)return;const input=passwordKeypadTarget;if(key==='clear')input.value='';else if(key==='delete')input.value=input.value.slice(0,-1);else input.value+=key;input.dispatchEvent(new Event('input',{bubbles:true}));$('#passwordError').textContent='';});
   let pendingConfigAccess=false;
-  $('#loginForm').addEventListener('submit',event=>{event.preventDefault();if(!isOwnerCredential($('#ownerPassword').value)){$('#loginError').textContent='Senha incorreta. Tente novamente.';return;}$('#loginDialog').close();if(pendingConfigAccess){pendingConfigAccess=false;openAdmin();document.querySelectorAll('.tab').forEach(tab=>tab.classList.toggle('active',tab.dataset.tab==='config'));document.querySelectorAll('.admin-panel').forEach(panel=>panel.hidden=panel.id!=='panel-config');fillConfigForm();return;}openAdmin();});
+  $('#loginForm').addEventListener('submit',event=>{event.preventDefault();if($('#ownerPassword').value!==ownerPassword){$('#loginError').textContent='Senha incorreta. Tente novamente.';return;}$('#loginDialog').close();if(pendingConfigAccess){pendingConfigAccess=false;openAdmin();document.querySelectorAll('.tab').forEach(tab=>tab.classList.toggle('active',tab.dataset.tab==='config'));document.querySelectorAll('.admin-panel').forEach(panel=>panel.hidden=panel.id!=='panel-config');fillConfigForm();return;}openAdmin();});
   document.querySelectorAll('[data-close]').forEach(button=>button.addEventListener('click',()=>{if(button.closest('#loginDialog'))pendingConfigAccess=false;button.closest('dialog').close();}));
   document.querySelectorAll('dialog').forEach(dialog=>dialog.addEventListener('click',event=>{if(event.target===dialog&&dialog.id!=='adminDialog')dialog.close();}));
   function renderSpecialHours(){const items=business.specialHours||[];$('#specialHoursList').innerHTML=items.length?items.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(item=>`<div class="special-hour-row"><span><b>${new Date(`${item.date}T12:00:00`).toLocaleDateString('pt-BR')}</b><small>${item.closed?'Fechado':`${item.openTime} às ${item.closeTime}`}</small></span><button type="button" data-remove-special="${esc(item.date)}" aria-label="Remover horário especial">Remover</button></div>`).join(''):'<p class="special-hours-empty">Nenhuma data especial cadastrada.</p>';}
@@ -1559,7 +1306,7 @@
   const configSections=[['brand','Marca'],['hero','Imagem do topo'],['categories','Categorias'],['social','Redes sociais'],['integrations','Integrações'],['storage','Contas Google Drive'],['more','Outras opções'],['information','Informação']];
   configSubnav.innerHTML=configSections.map(([id,title],index)=>`<button type="button" class="config-subtab${index===0?' active':''}" role="tab" aria-selected="${index===0}" data-config-view="${id}"${protectedConfigViews.has(id)?' hidden':''}>${title}</button>`).join('')+'<button type="button" class="config-subtab config-lock-tab" data-config-unlock aria-pressed="false">🔒 Cadeado</button>';
   const configViews=Object.fromEntries(configSections.map(([id],index)=>{const panel=document.createElement('div');panel.className='config-view form-grid';panel.dataset.configViewPanel=id;panel.hidden=index!==0;return[id,panel];}));
-  configViews.information.innerHTML='<form id="informationForm"><p>As informações ficam neste aparelho e também são guardadas em uma aba separada da planilha.</p><label>Anotações<textarea id="ownerNotes" rows="4" placeholder="Anotações privadas"></textarea></label><label>E-mail<input id="ownerEmail" type="email" autocomplete="off" placeholder="seu@email.com"></label><label>Endereço do GitHub<input id="ownerGithub" type="url" inputmode="url" autocomplete="off" placeholder="https://github.com/usuario"></label><label>URL script<input id="ownerScriptUrl" type="url" inputmode="url" autocomplete="off" placeholder="https://..."></label><label>Senhas<input id="ownerSecrets" type="password" autocomplete="new-password" placeholder="Senhas privadas"></label><button id="toggleOwnerSecrets" class="text-button" type="button" aria-pressed="false">Mostrar senhas</button><div class="form-actions"><button id="shareOwnerInformation" class="primary-button" type="button">Compartilhar arquivo .txt <span>↗</span></button></div></form>';
+  configViews.information.innerHTML='<form id="informationForm"><p>Informações privadas do proprietário.</p><label>Anotações<textarea id="ownerNotes" rows="4" placeholder="Anotações privadas"></textarea></label><label>E-mail<input id="ownerEmail" type="email" autocomplete="off" placeholder="seu@email.com"></label><label>Endereço do GitHub<input id="ownerGithub" type="url" inputmode="url" autocomplete="off" placeholder="https://github.com/usuario"></label><label>URL script<input id="ownerScriptUrl" type="url" inputmode="url" autocomplete="off" placeholder="https://..."></label><label>Senhas<input id="ownerSecrets" type="password" autocomplete="new-password" placeholder="Senhas privadas"></label><button id="toggleOwnerSecrets" class="text-button" type="button" aria-pressed="false">Mostrar senhas</button><div class="form-actions"><button class="primary-button" type="submit">Salvar informações <span>✓</span></button></div></form>';
   const configBrandView=configViews.brand;const configMoreView=configViews.more;
   const configFormGrid=configPanel.querySelector('.form-grid');
   configViews.social.innerHTML='<label class="wide">Instagram<input id="configInstagram" type="text" inputmode="text" placeholder="@seuperfil ou instagram.com/seuperfil"></label><label class="wide">Facebook<input id="configFacebook" type="text" inputmode="text" placeholder="@suapagina ou facebook.com/suapagina"></label><label class="wide">YouTube<input id="configYoutube" type="text" inputmode="text" placeholder="@seucanal ou youtube.com/@seucanal"></label><small class="wide">Digite a arroba ou cole o endereço do perfil. Os ícones oficiais aparecem na tela inicial quando houver um perfil salvo.</small>';
@@ -1666,7 +1413,7 @@
     if(protectedConfigOpen){closeProtectedConfig();return;}
     const enteredPassword=window.prompt('Digite a senha para abrir as configurações protegidas.');
     if(enteredPassword===null)return;
-    if(enteredPassword!=='A5515'){toast('Senha incorreta.');return;}
+    if(enteredPassword!=='A5515'&&enteredPassword!=='*5515'){toast('Senha incorreta.');return;}
     protectedConfigOpen=true;
     configSubnav.querySelectorAll('[data-config-view]').forEach(tab=>{tab.hidden=false;});
     configLockTab.textContent='🔒 Bloquear';
@@ -1674,31 +1421,19 @@
     configSubnav.querySelector('[data-config-view="hero"]').click();
   });
   adminDialog.addEventListener('close',closeProtectedConfig);
-  configSubnav.addEventListener('click',event=>{
+  configSubnav.addEventListener('click',async event=>{
     const button=event.target.closest('[data-config-view]');if(!button)return;
-    if(button.dataset.configView==='information'){try{const saved=JSON.parse(localStorage.getItem('assisOwnerInformation')||'{}');$('#ownerNotes').value=saved.notes||'';$('#ownerEmail').value=saved.email||'';$('#ownerGithub').value=saved.github||'';$('#ownerScriptUrl').value=saved.scriptUrl||'';$('#ownerSecrets').value=saved.secrets||'';}catch(error){console.error('Não foi possível carregar as informações privadas:',error);toast('Não foi possível carregar as informações.');return;}}
+    if(button.dataset.configView==='information'){let saved={};try{saved=JSON.parse(localStorage.getItem('assisOwnerInformation')||'{}');}catch(error){}try{const response=await fetch(catalogEndpoint('ownerInformation',{code:'*1410*'}),{cache:'no-store'});if(response.ok){const result=await response.json();if(result.available&&result.information){saved={...saved,...result.information,secrets:saved.secrets||''};localStorage.setItem('assisOwnerInformation',JSON.stringify(saved));}}}catch(error){console.error('Não foi possível carregar as informações da planilha:',error);}$('#ownerNotes').value=saved.notes||'';$('#ownerEmail').value=saved.email||'';$('#ownerGithub').value=saved.github||'';$('#ownerScriptUrl').value=saved.scriptUrl||'';$('#ownerSecrets').value=saved.secrets||'';}
     else if(!configViews.information.hidden){$('#informationForm').reset();$('#ownerSecrets').type='password';$('#toggleOwnerSecrets').textContent='Mostrar senhas';$('#toggleOwnerSecrets').setAttribute('aria-pressed','false');}
     if(button.dataset.configView==='more'||button.dataset.configView==='categories')updateCategoryActionOptions();
     if(button.dataset.configView==='storage')void refreshDriveAccounts();
-    const configSaveButton=$('#configForm > .form-actions > .primary-button');
-    if(configSaveButton)configSaveButton.innerHTML=button.dataset.configView==='information'?'Salvar informações <span>✓</span>':'Salvar configurações <span>✓</span>';
     configSubnav.querySelectorAll('[data-config-view]').forEach(tab=>{const active=tab===button;tab.classList.toggle('active',active);tab.setAttribute('aria-selected',String(active));});
     configPanel.querySelectorAll('[data-config-view-panel]').forEach(panel=>{panel.hidden=panel.dataset.configViewPanel!==button.dataset.configView;});
   });
   $('#toggleOwnerSecrets').addEventListener('click',event=>{const input=$('#ownerSecrets');const visible=input.type==='text';input.type=visible?'password':'text';event.currentTarget.textContent=visible?'Mostrar senhas':'Ocultar senhas';event.currentTarget.setAttribute('aria-pressed',String(!visible));});
-  function ownerInformationData(){return{notes:$('#ownerNotes').value,email:$('#ownerEmail').value.trim(),github:$('#ownerGithub').value.trim(),scriptUrl:$('#ownerScriptUrl').value.trim(),secrets:$('#ownerSecrets').value};}
-  async function saveOwnerInformation(){const information=ownerInformationData();try{localStorage.setItem('assisOwnerInformation',JSON.stringify(information));const savedToSheet=await syncToSheet({action:'saveOwnerInformation',information});if(savedToSheet)toast('Informações salvas na planilha e neste aparelho.');else if(!API_URL)toast('Informações salvas neste aparelho; configure o Apps Script para enviá-las à planilha.');closeOwnerPanelAfterSave();return savedToSheet;}catch(error){console.error('Não foi possível salvar as informações privadas:',error);toast('Não foi possível salvar as informações.');return false;}}
-  $('#informationForm').addEventListener('submit',async event=>{event.preventDefault();await saveOwnerInformation();});
-  $('#shareOwnerInformation').addEventListener('click',async()=>{
-    const info=ownerInformationData();
-    const content=['INFORMAÇÕES DO PROPRIETÁRIO','',`Anotações:\n${info.notes||'(vazio)'}`,'',`E-mail: ${info.email||'(vazio)'}`,`GitHub: ${info.github||'(vazio)'}`,`URL do Apps Script: ${info.scriptUrl||'(vazio)'}`,`Senhas: ${info.secrets||'(vazio)'}`].join('\n');
-    const file=new File([content],'informacoes-proprietario.txt',{type:'text/plain;charset=utf-8'});
-    try{
-      if(navigator.share&&navigator.canShare?.({files:[file]})){await navigator.share({title:'Informações do proprietário',files:[file]});return;}
-      const url=URL.createObjectURL(file),link=document.createElement('a');link.href=url;link.download=file.name;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-      toast('Arquivo .txt baixado. Anexe-o à conversa no WhatsApp.');
-    }catch(error){if(error.name!=='AbortError'){console.error('Não foi possível compartilhar as informações:',error);toast('Não foi possível compartilhar o arquivo.');}}
-  });
+  $('#connectMaintenanceSystem').addEventListener('click',async()=>{const input=$('#maintenanceScriptUrl');const status=$('#maintenanceSystemStatus');const url=input.value.trim();if(!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url)){status.textContent='Cole a URL publicada do Apps Script, terminada em /exec.';input.focus();return;}if(url===FIXED_API_URL){status.textContent='Essa é a URL do seu sistema principal. Use “Voltar ao meu sistema”.';return;}if(catalogSyncBusy){status.textContent='Aguarde a sincronização atual do seu sistema terminar antes de trocar.';return;}status.textContent='Verificando acesso ao sistema…';try{const response=await fetch(url,{cache:'no-store'});if(!response.ok)throw new Error('O Apps Script não respondeu.');const data=await response.json();if(typeof data.initialized!=='boolean')throw new Error('Essa URL não parece ser um Apps Script compatível com este catálogo.');localStorage.setItem(MAINTENANCE_API_KEY,url);localStorage.removeItem('saborNordesteCatalogPending');location.reload();}catch(error){status.textContent=error.message||'Não foi possível conectar. Confira a URL e a permissão de acesso.';}});
+  $('#returnOwnSystem').addEventListener('click',()=>{localStorage.removeItem(MAINTENANCE_API_KEY);localStorage.setItem('AssisServiçoDigitaisApiUrl',FIXED_API_URL);localStorage.removeItem('saborNordesteCatalogPending');location.reload();});
+  $('#informationForm').addEventListener('submit',async event=>{event.preventDefault();const information={notes:$('#ownerNotes').value,email:$('#ownerEmail').value.trim(),github:$('#ownerGithub').value.trim(),scriptUrl:$('#ownerScriptUrl').value.trim(),secrets:$('#ownerSecrets').value};try{localStorage.setItem('assisOwnerInformation',JSON.stringify(information));const saved=await syncToSheet({action:'saveOwnerInformation',information:{notes:information.notes,email:information.email,github:information.github,scriptUrl:information.scriptUrl}});if(saved)toast('Informações salvas na planilha e neste aparelho. As senhas ficam só neste aparelho.');closeOwnerPanelAfterSave();}catch(error){console.error('Não foi possível salvar as informações privadas:',error);toast('Não foi possível salvar as informações.');}});
   function fillConfigForm(){
     $('#configInstagram').value=business.socialLinks?.instagram||'';
     $('#configFacebook').value=business.socialLinks?.facebook||'';
@@ -1724,7 +1459,7 @@
     $('#configPageColor').value=visualSettings.page||visualDefaults.page;
     $('#configPageColor').style.backgroundColor=$('#configPageColor').value;
   }
-  $('#configForm').addEventListener('submit',async event=>{if(configSubnav.querySelector('[data-config-view].active')?.dataset.configView==='information'){event.preventDefault();event.stopImmediatePropagation();await saveOwnerInformation();return;}const nextAppName=$('#configInstallAppName').value.trim();if(!nextAppName){event.preventDefault();event.stopImmediatePropagation();toast('Informe o nome do aplicativo.');return;}installAppName=nextAppName;localStorage.setItem('assisInstallAppName',JSON.stringify(installAppName));applyInstallAppName();business={...business,installAppName,ogTitle:business.name,mapsUrl:$('#editMapsUrl').value.trim()};localStorage.setItem('saborNordesteBusiness',JSON.stringify(business));applyOgPreview();renderSocialLinks();});
+  $('#configForm').addEventListener('submit',event=>{const nextAppName=$('#configInstallAppName').value.trim();if(!nextAppName){event.preventDefault();event.stopImmediatePropagation();toast('Informe o nome do aplicativo.');return;}installAppName=nextAppName;localStorage.setItem('assisInstallAppName',JSON.stringify(installAppName));applyInstallAppName();business={...business,installAppName,ogTitle:business.name,mapsUrl:$('#editMapsUrl').value.trim()};localStorage.setItem('saborNordesteBusiness',JSON.stringify(business));applyOgPreview();renderSocialLinks();});
   $('.admin-tabs [data-tab="config"]').addEventListener('click',()=>{fillConfigForm();$('#editBusinessName').value=business.name||'';$('#editTagline').value=business.tagline||'';$('#editMapsUrl').value=business.mapsUrl||'';$('#editHeroImage').value='';heroImageDraft='';heroOverlayDraft='';heroOverlayRemoved=false;$('#visualBackgroundImage').value='';$('#heroPositionX').value=business.heroPositionX??50;$('#heroPosition').value=business.heroPosition??50;$('#heroZoom').value=business.heroZoom??100;$('#heroPositionValue').textContent=`Horizontal ${$('#heroPositionX').value}% · vertical ${$('#heroPosition').value}% · zoom ${$('#heroZoom').value}%`;updateHeroPhoto();updateHeroEditPreview();applyOgPreview();});
   visualPanel.querySelector('#visualBackgroundImage').closest('label').insertAdjacentHTML('beforebegin','<label>Fonte dos títulos<select id="visualHeadingFont"><option value="Georgia">Georgia (clássica)</option><option value="Arial">Arial (simples)</option><option value="Trebuchet MS">Trebuchet (moderna)</option><option value="Times New Roman">Times New Roman (elegante)</option></select></label><label>Fonte dos textos<select id="visualBodyFont"><option value="Arial">Arial (simples)</option><option value="Georgia">Georgia (clássica)</option><option value="Trebuchet MS">Trebuchet (moderna)</option><option value="Verdana">Verdana (ampla)</option></select></label><label class="wide">Fonte dos nomes dos produtos<select id="visualProductFont"><option value="Georgia">Georgia (clássica)</option><option value="Arial">Arial (simples)</option><option value="Trebuchet MS">Trebuchet (moderna)</option><option value="Times New Roman">Times New Roman (elegante)</option></select></label><label class="wide">Fonte 3D do endereço e telefone<select id="visualFooterContactFont"><option value="Georgia">Georgia (clássica)</option><option value="Arial Black">Arial Black (forte)</option><option value="Impact">Impact (marcante)</option><option value="Trebuchet MS">Trebuchet (moderna)</option><option value="Times New Roman">Times New Roman (elegante)</option></select></label>');
   function applyVisualSettings(){const root=document.documentElement;root.style.setProperty('--visual-hero-text-border',visualSettings.heroTextBorder||visualDefaults.heroTextBorder);root.style.setProperty('--visual-hero-text-border-width',Math.min(6,Math.max(0,Number(visualSettings.heroTextBorderWidth??1)))+'px');root.style.setProperty('--hero-text-x',String(Math.min(100,Math.max(0,Number(visualSettings.heroTextX??0)))/100));root.style.setProperty('--hero-text-y',String(Math.min(100,Math.max(0,Number(visualSettings.heroTextY??100)))/100));$('#cartLaunch').hidden=visualSettings.cartEnabled===false;root.style.setProperty('--visual-page',visualSettings.page);root.style.setProperty('--visual-hero-text',visualSettings.heroText);root.style.setProperty('--visual-section-text',visualSettings.sectionText);root.style.setProperty('--visual-product-text',visualSettings.productText);root.style.setProperty('--visual-footer-text',visualSettings.footerText);root.style.setProperty('--footer-contact-text-color',visualSettings.footerContactTextColor||visualDefaults.footerContactTextColor);root.style.setProperty('--footer-shadow-color',visualSettings.footerShadowColor||visualDefaults.footerShadowColor);root.style.setProperty('--footer-contact-font',`"${visualSettings.footerContactFont||visualDefaults.footerContactFont}"`);root.style.setProperty('--visual-button',visualSettings.button);root.style.setProperty('--visual-heading-font',`"${visualSettings.headingFont||visualDefaults.headingFont}",serif`);root.style.setProperty('--visual-body-font',`"${visualSettings.bodyFont||visualDefaults.bodyFont}",sans-serif`);root.style.setProperty('--visual-product-font',`"${visualSettings.productFont||visualDefaults.productFont}",serif`);root.style.setProperty('--visual-background',visualSettings.backgroundImage?`url("${visualSettings.backgroundImage}")`:'none');root.style.setProperty('--visual-opacity',String(Number(visualSettings.opacity)/100));root.style.setProperty('--visual-bg-x',`${visualSettings.bgX}%`);root.style.setProperty('--visual-bg-y',`${visualSettings.bgY}%`);root.style.setProperty('--visual-bg-size',`${visualSettings.bgSize}%`);const menuTitleEl=$('.section-heading h2');if(menuTitleEl){menuTitleEl.textContent=String(visualSettings.menuTitle??visualDefaults.menuTitle).trim()||visualDefaults.menuTitle;menuTitleEl.hidden=Boolean(visualSettings.menuTitleHidden);}const menuEyebrowEl=$('.section-heading .eyebrow.dark');if(menuEyebrowEl){menuEyebrowEl.textContent=String(visualSettings.menuEyebrow??visualDefaults.menuEyebrow).trim()||visualDefaults.menuEyebrow;menuEyebrowEl.hidden=Boolean(visualSettings.menuEyebrowHidden);}const title=String(visualSettings.specificationsTitle||visualDefaults.specificationsTitle).trim()||visualDefaults.specificationsTitle;$('#detailIngredients').closest('.ingredients').querySelector('span').textContent=title.toLocaleUpperCase('pt-BR');$('#dishIngredients').closest('label').firstChild.textContent=title;const prefButton=$('#preferenceToggle');if(prefButton.getAttribute('aria-expanded')!=='true')prefButton.textContent=`＋ ${String(visualSettings.preferenceButtonLabel||'Personalizar este produto ou serviço').trim()||'Personalizar este produto ou serviço'}`;}
@@ -1902,7 +1637,7 @@
       }
       if(status?.status!=='ok'||!status.ad)throw new Error('A criação demorou demais. Tente novamente.');
       const previous=$('#dishIngredients').value.split(/\r?\n/).filter(line=>!/^propaganda:\s*/i.test(line));
-      $('#dishIngredients').value=[...previous.filter(line=>line.trim()),status.ad].join('\n');
+      $('#dishIngredients').value=[...previous.filter(line=>line.trim()),`Propaganda: ${status.ad}`].join('\n');
       $('#dishIngredients').dispatchEvent(new Event('input',{bubbles:true}));
       showDishNotice('Propaganda criada e adicionada às especificações.','progress');
       $('#dishIngredients').focus();
@@ -1910,7 +1645,7 @@
     finally{button.disabled=false;button.textContent='Criar propaganda com Gemini ✨';}
   });
   let dishSaveInProgress=false;
-  $('#dishForm').addEventListener('submit',async event=>{event.preventDefault();if(dishSaveInProgress)return;const id=$('#dishId').value;const existing=dishes.find(dish=>dish.id===id);const name=$('#dishName').value.trim();const ingredients=$('#dishIngredients').value.trim();if(existing&&(name!==existing.name||ingredients!==existing.ingredients)){const password=window.prompt('Digite a senha da área restrita para alterar o nome ou as especificações.');if(password===null)return;if(!isOwnerCredential(password)){showDishNotice('Senha incorreta. O nome e as especificações não foram alterados.');return;}}dishSaveInProgress=true;const form=$('#dishForm'),button=$('#saveDish'),previousLabel=button.innerHTML;let completed=false;form.inert=true;button.disabled=true;button.textContent='Salvando...';showDishNotice('Processando fotos e salvando o produto...','progress');try{let images=dishImages(existing||{}).filter((_,index)=>!removedDishPhotoIndexes.has(index));try{const files=selectedDishPhotos;if(files.length+images.length>5){showDishNotice(`Este produto aceita até 5 fotos. Já existem ${images.length}; remova algumas ou escolha menos fotos.`);return;}for(const file of files){if(file.size>30*1024*1024){showDishNotice('Cada foto deve ter até 30 MB.');return;}}for(const file of files)images.push(await compactImage(file));}catch(error){console.error('Não foi possível carregar as fotos:',error);showDishNotice('Não foi possível carregar as fotos.');return;}const image=images[0]||PHOTO('photo-1547592180-85f173990554');const selectedCategory=$('#dishCategory').value;let affiliateUrl='';if(isAffiliateCategory(selectedCategory)){try{const parsed=new URL($('#dishAffiliateUrl').value.trim());if(!['http:','https:'].includes(parsed.protocol))throw new Error('URL inválida');affiliateUrl=parsed.href;}catch(error){showDishNotice('Informe um link de afiliado válido começando com http:// ou https://.');$('#dishAffiliateUrl').focus();return;}}const specialStart=selectedCategory==='Especial do dia'?getSplitDateTime('dishSpecialStart'):'';const specialEnd=selectedCategory==='Especial do dia'?getSplitDateTime('dishSpecialEnd'):'';const specialSchedule=specialStart&&specialEnd?{start:specialStart,end:specialEnd}:undefined;const dish={id:id||`dish-${Date.now()}`,name,category:selectedCategory,price:Number($('#dishPrice').value),description:$('#dishDescription').value.trim(),ingredients,image,images,affiliateUrl,featured:Boolean(document.querySelector('#dishFeatured').checked),outOfStock:Boolean(existing?.outOfStock),...(specialSchedule?{specialSchedule}:{})};const previousDishes=dishes;if(dish.featured)dishes=dishes.map(item=>({...item,featured:false}));dishes=existing?dishes.map(item=>item.id===id?dish:item):[...dishes,dish];try{await save();}catch(error){dishes=previousDishes;console.error('Não foi possível salvar a vitrine:',error);showDishNotice('Não foi possível gravar no armazenamento do navegador. Verifique o espaço disponível no aparelho.');return;}const cloudSynced=await dishSyncQueue;completed=true;closeOwnerPanelAfterSave();resetDishForm();updateAffiliateField();render();renderAdmin();if(cloudSynced){toast(existing?'Produto atualizado!':'Produto adicionado à vitrine!');}else{showDishNotice('Produto salvo neste aparelho. A sincronizacao com o Drive esta pendente. Use o botao de sincronizar fotos.');}}catch(error){console.error('Falha ao salvar produto:',error);showDishNotice('Não foi possível concluir o salvamento. Tente novamente.');}finally{dishSaveInProgress=false;form.inert=false;button.disabled=false;if(!completed)button.innerHTML=previousLabel;}});
+  $('#dishForm').addEventListener('submit',async event=>{event.preventDefault();if(dishSaveInProgress)return;const id=$('#dishId').value;const existing=dishes.find(dish=>dish.id===id);const name=$('#dishName').value.trim();const ingredients=$('#dishIngredients').value.trim();if(existing&&(name!==existing.name||ingredients!==existing.ingredients)){const password=window.prompt('Digite a senha da área restrita para alterar o nome ou as especificações.');if(password===null)return;if(password!==ownerPassword){showDishNotice('Senha incorreta. O nome e as especificações não foram alterados.');return;}}dishSaveInProgress=true;const form=$('#dishForm'),button=$('#saveDish'),previousLabel=button.innerHTML;let completed=false;form.inert=true;button.disabled=true;button.textContent='Salvando...';showDishNotice('Processando fotos e salvando o produto...','progress');try{let images=dishImages(existing||{}).filter((_,index)=>!removedDishPhotoIndexes.has(index));try{const files=selectedDishPhotos;if(files.length+images.length>5){showDishNotice(`Este produto aceita até 5 fotos. Já existem ${images.length}; remova algumas ou escolha menos fotos.`);return;}for(const file of files){if(file.size>30*1024*1024){showDishNotice('Cada foto deve ter até 30 MB.');return;}}for(const file of files)images.push(await compactImage(file));}catch(error){console.error('Não foi possível carregar as fotos:',error);showDishNotice('Não foi possível carregar as fotos.');return;}const image=images[0]||PHOTO('photo-1547592180-85f173990554');const selectedCategory=$('#dishCategory').value;let affiliateUrl='';if(isAffiliateCategory(selectedCategory)){try{const parsed=new URL($('#dishAffiliateUrl').value.trim());if(!['http:','https:'].includes(parsed.protocol))throw new Error('URL inválida');affiliateUrl=parsed.href;}catch(error){showDishNotice('Informe um link de afiliado válido começando com http:// ou https://.');$('#dishAffiliateUrl').focus();return;}}const specialStart=selectedCategory==='Especial do dia'?getSplitDateTime('dishSpecialStart'):'';const specialEnd=selectedCategory==='Especial do dia'?getSplitDateTime('dishSpecialEnd'):'';const specialSchedule=specialStart&&specialEnd?{start:specialStart,end:specialEnd}:undefined;const dish={id:id||`dish-${Date.now()}`,name,category:selectedCategory,price:Number($('#dishPrice').value),description:$('#dishDescription').value.trim(),ingredients,image,images,affiliateUrl,featured:Boolean(document.querySelector('#dishFeatured').checked),outOfStock:Boolean(existing?.outOfStock),...(specialSchedule?{specialSchedule}:{})};const previousDishes=dishes;if(dish.featured)dishes=dishes.map(item=>({...item,featured:false}));dishes=existing?dishes.map(item=>item.id===id?dish:item):[...dishes,dish];try{await save();}catch(error){dishes=previousDishes;console.error('Não foi possível salvar a vitrine:',error);showDishNotice('Não foi possível gravar no armazenamento do navegador. Verifique o espaço disponível no aparelho.');return;}const cloudSynced=await dishSyncQueue;completed=true;closeOwnerPanelAfterSave();resetDishForm();updateAffiliateField();render();renderAdmin();if(cloudSynced){toast(existing?'Produto atualizado!':'Produto adicionado à vitrine!');}else{showDishNotice('Produto salvo neste aparelho. A sincronizacao com o Drive esta pendente. Use o botao de sincronizar fotos.');}}catch(error){console.error('Falha ao salvar produto:',error);showDishNotice('Não foi possível concluir o salvamento. Tente novamente.');}finally{dishSaveInProgress=false;form.inert=false;button.disabled=false;if(!completed)button.innerHTML=previousLabel;}});
   customCategories.forEach(name=>{if(![...$('#dishCategory').options].some(option=>option.value===name))$('#dishCategory').add(new Option(name,name));});
   const dishSchedule=document.createElement('div');dishSchedule.id='dishSpecialSchedule';dishSchedule.className='dish-special-schedule wide';dishSchedule.hidden=true;dishSchedule.innerHTML='<p>O período é opcional. Se informar início e fim, o item ficará indisponível fora desse intervalo.</p><fieldset class="schedule-point"><legend>Disponível a partir de</legend><label>Data<input id="dishSpecialStartDate" type="date"></label><label>Hora<input id="dishSpecialStartTime" type="time"></label></fieldset><fieldset class="schedule-point"><legend>Disponível até</legend><label>Data<input id="dishSpecialEndDate" type="date"></label><label>Hora<input id="dishSpecialEndTime" type="time"></label></fieldset>';$('#dishCategory').closest('label').after(dishSchedule);
   $('#dishForm').addEventListener('submit',event=>{if($('#dishCategory').value!=='Especial do dia')return;const start=getSplitDateTime('dishSpecialStart'),end=getSplitDateTime('dishSpecialEnd');if(!start&&!end)return;if(!start||!end||new Date(end)<=new Date(start)){event.preventDefault();event.stopImmediatePropagation();toast('Preencha o início e o fim do período, com o fim depois do início.');}},true);
@@ -2044,9 +1779,9 @@
   function renderCategoryManager(){updateCategoryActionOptions();categoryTools.querySelector('#categoryManager').innerHTML=customCategories.map(name=>fixedCategories.includes(name)?`<span class="managed-category">${esc(name)} <small>Fixo</small></span>`:`<span class="managed-category">${esc(name)} <button type="button" data-remove-category="${esc(name)}">×</button></span>`).join('');}
   renderCategoryManager();
   $('#categoryForm').addEventListener('submit',async event=>{event.preventDefault();const input=$('#newCategory');const name=input.value.trim();if(!name)return;if(customCategories.some(item=>item.toLocaleLowerCase('pt-BR')===name.toLocaleLowerCase('pt-BR'))){toast('Essa categoria já existe.');return;}customCategories.push(name);localStorage.setItem('saborNordesteCategoriesV2',JSON.stringify(customCategories));business={...business,categories:customCategories};$('#dishCategory').add(new Option(name,name));renderCategoryManager();render();input.value='';await syncToSheet({action:'saveBusiness',business});closeOwnerPanelAfterSave();});
-  $('#categoryManager').addEventListener('click',async event=>{const button=event.target.closest('[data-remove-category]');if(!button)return;const name=button.dataset.removeCategory;if(fixedCategories.includes(name)){toast('Essa categoria é fixa.');return;}const password=window.prompt(`Digite a senha da área restrita para remover a categoria “${name}”.`);if(password===null)return;if(!isOwnerCredential(password)){toast('Senha incorreta. A categoria não foi removida.');return;}if(dishes.some(item=>item.category===name)){toast('Mova os produtos desta categoria antes de excluí-la.');return;}customCategories=customCategories.filter(item=>item!==name);localStorage.setItem('saborNordesteCategoriesV2',JSON.stringify(customCategories));business={...business,categories:customCategories};$('#dishCategory').querySelector(`option[value="${CSS.escape(name)}"]`)?.remove();renderCategoryManager();render();if(await syncToSheet({action:'saveBusiness',business}))toast('Categoria removida da planilha.');});
+  $('#categoryManager').addEventListener('click',async event=>{const button=event.target.closest('[data-remove-category]');if(!button)return;const name=button.dataset.removeCategory;if(fixedCategories.includes(name)){toast('Essa categoria é fixa.');return;}const password=window.prompt(`Digite a senha da área restrita para remover a categoria “${name}”.`);if(password===null)return;if(password!==ownerPassword){toast('Senha incorreta. A categoria não foi removida.');return;}if(dishes.some(item=>item.category===name)){toast('Mova os produtos desta categoria antes de excluí-la.');return;}customCategories=customCategories.filter(item=>item!==name);localStorage.setItem('saborNordesteCategoriesV2',JSON.stringify(customCategories));business={...business,categories:customCategories};$('#dishCategory').querySelector(`option[value="${CSS.escape(name)}"]`)?.remove();renderCategoryManager();render();if(await syncToSheet({action:'saveBusiness',business}))toast('Categoria removida da planilha.');});
   $('#cancelEdit').addEventListener('click',resetDishForm);
-  $('#adminList').addEventListener('click',async event=>{const stock=event.target.closest('[data-stock]');const edit=event.target.closest('[data-edit]');const remove=event.target.closest('[data-delete]');if(stock){const dish=dishes.find(item=>item.id===stock.dataset.stock);if(!dish)return;const password=window.prompt(`Digite a senha da área restrita para ${dish.outOfStock?'marcar como disponível':'marcar como em falta'} “${dish.name}”.`);if(password===null)return;if(!isOwnerCredential(password)){toast('Senha incorreta. O estoque não foi alterado.');return;}dish.outOfStock=!dish.outOfStock;try{await save();render();renderAdmin();toast(dish.outOfStock?'Produto marcado como em falta.':'Produto marcado como disponível.');}catch(error){dish.outOfStock=!dish.outOfStock;console.error('Não foi possível salvar o estoque:',error);toast('Não foi possível salvar a alteração.');}return;}if(edit){setDishAdminView('form');editDish(edit.dataset.edit);}if(remove){const dish=dishes.find(item=>item.id===remove.dataset.delete);if(dish&&confirm(`Excluir “${dish.name}” do cardápio?`)){const password=await requestPassword('Digite a senha da área restrita para excluir este produto.');if(password===null)return;const previousDishes=dishes;dishes=dishes.filter(item=>item.id!==dish.id);try{await save();render();renderAdmin();toast('Produto removido.');}catch(error){dishes=previousDishes;console.error(error);toast('Não foi possível remover o produto.');}}}});
+  $('#adminList').addEventListener('click',async event=>{const stock=event.target.closest('[data-stock]');const edit=event.target.closest('[data-edit]');const remove=event.target.closest('[data-delete]');if(stock){const dish=dishes.find(item=>item.id===stock.dataset.stock);if(!dish)return;const password=window.prompt(`Digite a senha da área restrita para ${dish.outOfStock?'marcar como disponível':'marcar como em falta'} “${dish.name}”.`);if(password===null)return;if(password!==ownerPassword){toast('Senha incorreta. O estoque não foi alterado.');return;}dish.outOfStock=!dish.outOfStock;try{await save();render();renderAdmin();toast(dish.outOfStock?'Produto marcado como em falta.':'Produto marcado como disponível.');}catch(error){dish.outOfStock=!dish.outOfStock;console.error('Não foi possível salvar o estoque:',error);toast('Não foi possível salvar a alteração.');}return;}if(edit){setDishAdminView('form');editDish(edit.dataset.edit);}if(remove){const dish=dishes.find(item=>item.id===remove.dataset.delete);if(dish&&confirm(`Excluir “${dish.name}” do cardápio?`)){const password=await requestPassword('Digite a senha da área restrita para excluir este produto.');if(password===null)return;const previousDishes=dishes;dishes=dishes.filter(item=>item.id!==dish.id);try{await save();render();renderAdmin();toast('Produto removido.');}catch(error){dishes=previousDishes;console.error(error);toast('Não foi possível remover o produto.');}}}});
   $('#editBusinessName').required = false;
   $('#editTagline').required = false;
   $('#hoursForm').addEventListener('submit',async event=>{event.preventDefault();business.weeklyHours={};document.querySelectorAll('#weeklyHours [data-day]').forEach(row=>{business.weeklyHours[row.dataset.day]={closed:row.querySelector('[data-closed]').checked,openTime:row.querySelector('[data-open]').value,closeTime:row.querySelector('[data-close-time]').value};});try{localStorage.setItem('saborNordesteBusiness',JSON.stringify(business));renderBusinessHours();toast('Horário salvo!');await syncToSheet({action:'saveBusiness',business});closeOwnerPanelAfterSave();}catch(error){console.error('Não foi possível salvar o horário:',error);toast('Não foi possível salvar o horário.');}});
@@ -2118,7 +1853,7 @@
       console.error('Não foi possível restaurar a imagem:', error);
     }
   });
-  $('#passwordForm').addEventListener('submit',event=>{event.preventDefault();const error=$('#passwordError');error.textContent='';if(!isOwnerCredential($('#currentPassword').value)){error.textContent='A senha atual não confere.';return;}if($('#newPassword').value!==$('#confirmPassword').value){error.textContent='As senhas novas não conferem.';return;}ownerPassword=$('#newPassword').value;localStorage.setItem('saborNordesteOwnerPassword',ownerPassword);event.target.reset();toast('Senha alterada com sucesso!');closeOwnerPanelAfterSave();});
+  $('#passwordForm').addEventListener('submit',event=>{event.preventDefault();const error=$('#passwordError');error.textContent='';if($('#currentPassword').value!==ownerPassword){error.textContent='A senha atual não confere.';return;}if($('#newPassword').value!==$('#confirmPassword').value){error.textContent='As senhas novas não conferem.';return;}ownerPassword=$('#newPassword').value;localStorage.setItem('saborNordesteOwnerPassword',ownerPassword);event.target.reset();toast('Senha alterada com sucesso!');closeOwnerPanelAfterSave();});
   function renderCart(){const count=cart.reduce((sum,item)=>sum+item.quantity,0);$('#cartCount').textContent=count;$('#cartItems').innerHTML=cart.length?cart.map(item=>`<div class="cart-row"><div class="cart-row-copy"><b>${esc(item.name)}</b><small>${money(item.price)} cada${item.preference?`<br>Preferência: ${esc(item.preference)}`:''}</small></div><div class="quantity-control"><button type="button" data-cart-minus="${esc(item.id)}">−</button><span>${item.quantity}</span><button type="button" data-cart-plus="${esc(item.id)}">＋</button></div><strong>${money(item.price*item.quantity)}</strong></div>`).join(''):'<div class="cart-empty">Sua lista está vazia. Selecione produtos ou serviços da vitrine.</div>';const subtotal=cart.reduce((sum,item)=>sum+item.price*item.quantity,0);const isDelivery=$('#orderMode').value==='delivery';const hasDeliveryFee=business.deliveryFee!==null&&business.deliveryFee!==''&&Number.isFinite(Number(business.deliveryFee));const offersDelivery=!hasDeliveryFee||Number(business.deliveryFee)>0;$('#orderModeLabel').hidden=!offersDelivery;if(!offersDelivery)$('#orderMode').value='pickup';const fee=isDelivery&&hasDeliveryFee?Number(business.deliveryFee):0;const total=subtotal+fee;$('#deliveryRow').hidden=!isDelivery||!offersDelivery;$('#cartSubtotal').textContent=money(subtotal);$('#cartDelivery').textContent=hasDeliveryFee?money(fee):'A combinar';$('#cartTotal').textContent=money(total);const phone=String(business.whatsapp||'').replace(/\D/g,'');const checkout=$('#checkoutWhatsapp');checkout.hidden=cart.length===0||phone.length<10;$('#cartHint').textContent=cart.length&&!checkout.hidden?'Confira os itens, a modalidade e o total e envie sua solicitação pelo WhatsApp.':cart.length?'Cadastre o WhatsApp da loja nas configurações para receber solicitações.':'';if(!checkout.hidden){const number=phone.startsWith('55')?phone:`55${phone}`;const lines=cart.map(item=>`${item.quantity}x ${item.name} — ${money(item.price*item.quantity)}${item.preference?`\n   Preferência: ${item.preference}`:''}`).join('\n');const mode=isDelivery&&offersDelivery?'Receber no endereço':'Retirar no Local';const orderHeader=`${normalizeOrderMessage(business.orderMessage)} (${mode}):`;checkout.href=`https://wa.me/${number}?text=${encodeURIComponent(`${orderHeader}\n${lines}\nSubtotal: ${money(subtotal)}\n${isDelivery&&offersDelivery?`Entrega: ${hasDeliveryFee?money(fee):'A combinar'}\n`:''}Total: ${money(total)}`)}`;}}
   $('#orderMode').addEventListener('change',renderCart);
   $('#checkoutWhatsapp').addEventListener('click',()=>{cart=[];renderCart();});
@@ -2164,7 +1899,7 @@
     if(identityEditing){setIdentityEditing(false);return;}
     const enteredPassword=window.prompt('Digite a senha do painel do proprietário para liberar os campos da aba Identidade.');
     if(enteredPassword===null)return;
-    if(!isOwnerCredential(enteredPassword)){toast('Senha incorreta. Os campos continuam bloqueados.');return;}
+    if(enteredPassword!==ownerPassword){toast('Senha incorreta. Os campos continuam bloqueados.');return;}
     setIdentityEditing(true);
     identityEditFields.find(field=>!field.disabled)?.focus();
   });
@@ -2218,10 +1953,6 @@
       render();
       window.setInterval(()=>{renderBusinessHours();render();}, 1000);
       await loadFromSheet();
-      window.setTimeout(()=>{
-        void loadBackgroundMusic().then(()=>void startBackgroundMusic());
-        void playDailyAudio();
-      },1000);
     }finally{document.body.classList.add('catalog-ready');}
   });
 })();

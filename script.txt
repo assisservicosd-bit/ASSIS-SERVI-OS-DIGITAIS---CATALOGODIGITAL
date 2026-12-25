@@ -1,6 +1,5 @@
 const CHUNK_SIZE = 45000;
 const DRIVE_FOLDER_PROPERTY = 'CATALOG_DRIVE_FOLDER_ID';
-const AUDIO_FOLDER_PROPERTY = 'CATALOG_AUDIO_FOLDER_ID';
 const WHATSAPP_COVER_PROPERTY = 'WHATSAPP_COVER_FILE_ID';
 
 function githubCoverConfigured() {
@@ -162,362 +161,6 @@ function catalogDriveFolder(create) {
   const folder = DriveApp.createFolder('Fotos do catalogo');
   properties.setProperty(DRIVE_FOLDER_PROPERTY, folder.getId());
   return folder;
-}
-
-function catalogAudioFolder(create) {
-  const properties = PropertiesService.getScriptProperties();
-  const id = properties.getProperty(AUDIO_FOLDER_PROPERTY);
-  if (id) return DriveApp.getFolderById(id);
-  if (!create) return null;
-  const folder = DriveApp.createFolder('Audios do catalogo');
-  properties.setProperty(AUDIO_FOLDER_PROPERTY, folder.getId());
-  return folder;
-}
-
-function ensureAudioFileInFolder(file, folder) {
-  const parents = file.getParents();
-  let belongs = false;
-  while (parents.hasNext()) if (parents.next().getId() === folder.getId()) belongs = true;
-  if (belongs) return true;
-  const oldAudioFolder = catalogDriveFolder(false), oldParents = file.getParents();
-  let wasInPhotoFolder = false;
-  while (oldParents.hasNext()) if (oldAudioFolder && oldParents.next().getId() === oldAudioFolder.getId()) wasInPhotoFolder = true;
-  if (!wasInPhotoFolder || !file.getMimeType().startsWith('audio/')) return false;
-  file.moveTo(folder);
-  return true;
-}
-
-function dailyAudioToday() {
-  return Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd');
-}
-
-function ensureDailyAudioCleanupTrigger() {
-  const exists = ScriptApp.getProjectTriggers().some(trigger => trigger.getHandlerFunction() === 'cleanupExpiredDailyAudio');
-  if (!exists) ScriptApp.newTrigger('cleanupExpiredDailyAudio').timeBased().everyDays(1).atHour(0).inTimezone('America/Sao_Paulo').create();
-}
-
-function cleanupExpiredDailyAudio() {
-  const props = PropertiesService.getScriptProperties();
-  const savedDay = props.getProperty('DAILY_AUDIO_DAY');
-  if (!savedDay || savedDay === dailyAudioToday()) return false;
-  const totalParts = Number(props.getProperty('DAILY_AUDIO_TOTAL_PARTS')) || 0;
-  for (let index = 0; index < totalParts; index++) {
-    const key = 'DAILY_AUDIO_PART_' + index, fileId = props.getProperty(key);
-    if (!fileId) continue;
-    try { DriveApp.getFileById(fileId).setTrashed(true); }
-    catch (error) { console.error('Nao foi possivel apagar parte do audio diario expirado: ' + error.message); return false; }
-    props.deleteProperty(key);
-  }
-  const legacyId = props.getProperty('DAILY_AUDIO_FILE_ID');
-  if (legacyId) { try { DriveApp.getFileById(legacyId).setTrashed(true); } catch (error) {} props.deleteProperty('DAILY_AUDIO_FILE_ID'); }
-  props.deleteProperty('DAILY_AUDIO_TOTAL_PARTS');
-  props.deleteProperty('DAILY_AUDIO_READY');
-  props.deleteProperty('DAILY_AUDIO_MIME_TYPE');
-  props.deleteProperty('DAILY_AUDIO_DAY');
-  return true;
-}
-
-function saveDailyAudioPart(payload) {
-  const day = String(payload.day || '');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day !== dailyAudioToday()) throw new Error('A data da gravação expirou. Atualize a página e tente novamente.');
-  const match = String(payload.audio || '').match(/^data:(audio\/[A-Za-z0-9.+-]+)(?:;codecs=[A-Za-z0-9._-]+)?;base64,([A-Za-z0-9+/=]+)$/);
-  if (!match || match[2].length > 6000000) throw new Error('Parte de áudio inválida ou grande demais. Tente gravar novamente.');
-  const index = Number(payload.index), totalParts = Number(payload.totalParts);
-  if (!Number.isInteger(index) || !Number.isInteger(totalParts) || totalParts < 1 || totalParts > 1000 || index < 0 || index >= totalParts) throw new Error('A divisão do áudio está inválida.');
-  ensureDailyAudioCleanupTrigger();
-  cleanupExpiredDailyAudio();
-  const bytes = Utilities.base64Decode(match[2]);
-  if (bytes.length > 4194304) throw new Error('A parte de áudio ultrapassou 4 MB. Tente gravar novamente.');
-  const extension = { 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav' }[match[1]] || 'webm';
-  const folder = catalogAudioFolder(true);
-  const props = PropertiesService.getScriptProperties();
-  if (index === 0) {
-    const oldTotal = Number(props.getProperty('DAILY_AUDIO_TOTAL_PARTS')) || 0;
-    for (let oldIndex = 0; oldIndex < oldTotal; oldIndex++) {
-      const oldKey = 'DAILY_AUDIO_PART_' + oldIndex, oldId = props.getProperty(oldKey);
-      if (oldId) { try { DriveApp.getFileById(oldId).setTrashed(true); } catch (error) {} }
-      props.deleteProperty(oldKey);
-    }
-    const legacyId = props.getProperty('DAILY_AUDIO_FILE_ID');
-    if (legacyId) { try { DriveApp.getFileById(legacyId).setTrashed(true); } catch (error) {} props.deleteProperty('DAILY_AUDIO_FILE_ID'); }
-    props.setProperty('DAILY_AUDIO_DAY', day);
-    props.setProperty('DAILY_AUDIO_TOTAL_PARTS', String(totalParts));
-    props.setProperty('DAILY_AUDIO_MIME_TYPE', match[1]);
-    props.setProperty('DAILY_AUDIO_READY', '0');
-  } else if (props.getProperty('DAILY_AUDIO_DAY') !== day || Number(props.getProperty('DAILY_AUDIO_TOTAL_PARTS')) !== totalParts || !props.getProperty('DAILY_AUDIO_PART_' + (index - 1)) || props.getProperty('DAILY_AUDIO_PART_' + index)) {
-    throw new Error('A ordem das partes de áudio foi interrompida. Grave e envie novamente.');
-  }
-  const name = 'Recado diario ' + String(index + 1).padStart(4, '0') + '.' + extension;
-  const file = folder.createFile(Utilities.newBlob(bytes, match[1], name));
-  props.setProperty('DAILY_AUDIO_PART_' + index, file.getId());
-  if (index + 1 === totalParts) props.setProperty('DAILY_AUDIO_READY', '1');
-  return { status: 'ok', day: day };
-}
-
-function dailyAudioResponse(day, played) {
-  cleanupExpiredDailyAudio();
-  if (String(day || '') !== dailyAudioToday()) return { available: false };
-  const props = PropertiesService.getScriptProperties();
-  let totalParts = Number(props.getProperty('DAILY_AUDIO_TOTAL_PARTS')) || 0;
-  const legacyId = props.getProperty('DAILY_AUDIO_FILE_ID');
-  if (!totalParts && legacyId && props.getProperty('DAILY_AUDIO_DAY') === dailyAudioToday()) {
-    const legacyFile = DriveApp.getFileById(legacyId), folder = catalogAudioFolder(true);
-    if (legacyFile.getMimeType().startsWith('audio/') && ensureAudioFileInFolder(legacyFile, folder)) {
-      props.setProperty('DAILY_AUDIO_PART_0', legacyId);
-      props.setProperty('DAILY_AUDIO_TOTAL_PARTS', '1');
-      props.setProperty('DAILY_AUDIO_MIME_TYPE', legacyFile.getMimeType());
-      props.setProperty('DAILY_AUDIO_READY', '1');
-      props.deleteProperty('DAILY_AUDIO_FILE_ID');
-      totalParts = 1;
-    }
-  }
-  if (!totalParts || props.getProperty('DAILY_AUDIO_READY') !== '1' || props.getProperty('DAILY_AUDIO_DAY') !== dailyAudioToday()) return { available: false };
-  const audioFolder = catalogAudioFolder(true);
-  for (let index = 0; index < totalParts; index++) {
-    const fileId = props.getProperty('DAILY_AUDIO_PART_' + index);
-    if (fileId && !ensureAudioFileInFolder(DriveApp.getFileById(fileId), audioFolder)) return { available: false };
-  }
-  if (String(played || '') === '1') return { available: true, day: dailyAudioToday() };
-  return { available: true, day: dailyAudioToday(), parts: totalParts, mimeType: props.getProperty('DAILY_AUDIO_MIME_TYPE') || 'audio/webm' };
-}
-
-function dailyAudioPartResponse(day, index) {
-  cleanupExpiredDailyAudio();
-  if (String(day || '') !== dailyAudioToday()) return { error: 'O áudio diário expirou.' };
-  const props = PropertiesService.getScriptProperties();
-  const partIndex = Number(index);
-  const totalParts = Number(props.getProperty('DAILY_AUDIO_TOTAL_PARTS')) || 0;
-  if (props.getProperty('DAILY_AUDIO_READY') !== '1' || props.getProperty('DAILY_AUDIO_DAY') !== dailyAudioToday() || !Number.isInteger(partIndex) || partIndex < 0 || partIndex >= totalParts) return { error: 'Parte do áudio indisponível.' };
-  const folder = catalogAudioFolder(true);
-  if (!folder) return { error: 'Pasta de áudio indisponível.' };
-  const fileId = props.getProperty('DAILY_AUDIO_PART_' + partIndex);
-  if (!fileId) return { error: 'Parte do áudio indisponível.' };
-  const file = DriveApp.getFileById(fileId);
-  if (!ensureAudioFileInFolder(file, folder)) return { error: 'Parte do áudio indisponível.' };
-  const blob = file.getBlob();
-  return { index: partIndex, data: 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes()) };
-}
-
-function saveBackgroundMusicPart(payload) {
-  const match = String(payload.audio || '').match(/^data:(audio\/[A-Za-z0-9.+-]+)(?:;codecs=[A-Za-z0-9._-]+)?;base64,([A-Za-z0-9+/=]+)$/);
-  const index = Number(payload.index), totalParts = Number(payload.totalParts), uploadId = String(payload.uploadId || '');
-  const trackIndex = Number(payload.trackIndex || 0), trackCount = Number(payload.trackCount || 1);
-  const trackName = String(payload.trackName || ('Música ' + String(trackIndex + 1))).slice(0, 200);
-  if (!match || match[2].length > 6000000 || Utilities.base64Decode(match[2]).length > 4194304) throw new Error('Parte de música inválida ou grande demais.');
-  if (!/^[A-Za-z0-9_-]{1,100}$/.test(uploadId) || !Number.isInteger(index) || !Number.isInteger(totalParts) || totalParts < 1 || totalParts > 1000 || index < 0 || index >= totalParts) throw new Error('A divisão da música está inválida.');
-  if (!Number.isInteger(trackIndex) || !Number.isInteger(trackCount) || trackCount < 1 || trackCount > 4 || trackIndex < 0 || trackIndex >= trackCount) throw new Error('A playlist aceita de uma a quatro músicas.');
-  const props = PropertiesService.getScriptProperties();
-  if (trackIndex === 0 && index === 0) {
-    const oldLegacyPendingTotal = Number(props.getProperty('BACKGROUND_MUSIC_PENDING_TOTAL')) || 0;
-    for (let oldIndex = 0; oldIndex < oldLegacyPendingTotal; oldIndex++) {
-      const oldKey = 'BACKGROUND_MUSIC_PENDING_PART_' + oldIndex, oldId = props.getProperty(oldKey);
-      if (oldId) { try { DriveApp.getFileById(oldId).setTrashed(true); } catch (error) {} }
-      props.deleteProperty(oldKey);
-    }
-    props.deleteProperty('BACKGROUND_MUSIC_PENDING_TOTAL');props.deleteProperty('BACKGROUND_MUSIC_PENDING_MIME');
-    const oldPendingTrackCount = Number(props.getProperty('BACKGROUND_MUSIC_PENDING_TRACK_COUNT')) || 0;
-    for (let oldTrack = 0; oldTrack < oldPendingTrackCount; oldTrack++) {
-      const oldPendingTotal = Number(props.getProperty('BACKGROUND_MUSIC_PENDING_T' + oldTrack + '_PART_COUNT')) || 0;
-      for (let oldIndex = 0; oldIndex < oldPendingTotal; oldIndex++) {
-        const oldKey = 'BACKGROUND_MUSIC_PENDING_T' + oldTrack + '_PART_' + oldIndex, oldId = props.getProperty(oldKey);
-        if (oldId) { try { DriveApp.getFileById(oldId).setTrashed(true); } catch (error) {} }
-        props.deleteProperty(oldKey);
-      }
-      props.deleteProperty('BACKGROUND_MUSIC_PENDING_T' + oldTrack + '_PART_COUNT');
-      props.deleteProperty('BACKGROUND_MUSIC_PENDING_T' + oldTrack + '_MIME');
-      props.deleteProperty('BACKGROUND_MUSIC_PENDING_T' + oldTrack + '_NAME');
-      props.deleteProperty('BACKGROUND_MUSIC_PENDING_T' + oldTrack + '_COMPLETE');
-    }
-    props.setProperty('BACKGROUND_MUSIC_PENDING_ID', uploadId);
-    props.setProperty('BACKGROUND_MUSIC_PENDING_TRACK_COUNT', String(trackCount));
-  }
-  if (props.getProperty('BACKGROUND_MUSIC_PENDING_ID') !== uploadId || Number(props.getProperty('BACKGROUND_MUSIC_PENDING_TRACK_COUNT')) !== trackCount) throw new Error('O envio da playlist foi interrompido. Selecione as músicas e tente novamente.');
-  const pendingPartCountKey = 'BACKGROUND_MUSIC_PENDING_T' + trackIndex + '_PART_COUNT';
-  const pendingMimeKey = 'BACKGROUND_MUSIC_PENDING_T' + trackIndex + '_MIME';
-  const pendingNameKey = 'BACKGROUND_MUSIC_PENDING_T' + trackIndex + '_NAME';
-  const pendingPartKey = partIndex => 'BACKGROUND_MUSIC_PENDING_T' + trackIndex + '_PART_' + partIndex;
-  if (index === 0) {
-    if (trackIndex > 0 && props.getProperty('BACKGROUND_MUSIC_PENDING_T' + (trackIndex - 1) + '_COMPLETE') !== '1') throw new Error('Envie as músicas na ordem selecionada.');
-    props.setProperty(pendingPartCountKey, String(totalParts));
-    props.setProperty('BACKGROUND_MUSIC_PENDING_T' + trackIndex + '_EXPECTED_PARTS', String(totalParts));
-    props.setProperty(pendingMimeKey, match[1]);
-    props.setProperty(pendingNameKey, trackName);
-  } else if (Number(props.getProperty(pendingPartCountKey)) !== totalParts || !props.getProperty(pendingPartKey(index - 1)) || props.getProperty(pendingPartKey(index))) {
-    throw new Error('A ordem das partes da música foi interrompida. Selecione o arquivo e tente novamente.');
-  }
-  const extension = { 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav' }[match[1]] || 'audio';
-  const folder = catalogAudioFolder(true);
-  const file = folder.createFile(Utilities.newBlob(Utilities.base64Decode(match[2]), match[1], 'Musica ' + String(trackIndex + 1) + ' parte ' + String(index + 1).padStart(4, '0') + '.' + extension));
-  props.setProperty(pendingPartKey(index), file.getId());
-  const trackComplete = index + 1 === totalParts;
-  if (trackComplete) props.setProperty('BACKGROUND_MUSIC_PENDING_T' + trackIndex + '_COMPLETE', '1');
-  if (trackComplete && trackIndex + 1 === trackCount) {
-    let oldTrackCount = Number(props.getProperty('BACKGROUND_MUSIC_TRACK_COUNT')) || 0;
-    if (!oldTrackCount && Number(props.getProperty('BACKGROUND_MUSIC_TOTAL_PARTS'))) oldTrackCount = 1;
-    for (let oldTrack = 0; oldTrack < oldTrackCount; oldTrack++) {
-      const oldCountKey = 'BACKGROUND_MUSIC_T' + oldTrack + '_PART_COUNT';
-      const oldTotal = Number(props.getProperty(oldCountKey)) || (oldTrack === 0 ? Number(props.getProperty('BACKGROUND_MUSIC_TOTAL_PARTS')) || 0 : 0);
-      for (let oldIndex = 0; oldIndex < oldTotal; oldIndex++) {
-        const oldKey = 'BACKGROUND_MUSIC_T' + oldTrack + '_PART_' + oldIndex;
-        const oldId = props.getProperty(oldKey) || (oldTrack === 0 ? props.getProperty('BACKGROUND_MUSIC_PART_' + oldIndex) : '');
-        if (oldId) { try { DriveApp.getFileById(oldId).setTrashed(true); } catch (error) {} }
-        props.deleteProperty(oldKey);props.deleteProperty('BACKGROUND_MUSIC_PART_' + oldIndex);
-      }
-      props.deleteProperty(oldCountKey);props.deleteProperty('BACKGROUND_MUSIC_T' + oldTrack + '_MIME');props.deleteProperty('BACKGROUND_MUSIC_T' + oldTrack + '_NAME');
-    }
-    props.deleteProperty('BACKGROUND_MUSIC_TOTAL_PARTS');props.deleteProperty('BACKGROUND_MUSIC_MIME');
-    for (let newTrack = 0; newTrack < trackCount; newTrack++) {
-      const newTotal = Number(props.getProperty('BACKGROUND_MUSIC_PENDING_T' + newTrack + '_PART_COUNT')) || 0;
-      if (!newTotal) throw new Error('Uma música da playlist não foi enviada. Tente novamente.');
-      props.setProperty('BACKGROUND_MUSIC_T' + newTrack + '_PART_COUNT', String(newTotal));
-      props.setProperty('BACKGROUND_MUSIC_T' + newTrack + '_MIME', props.getProperty('BACKGROUND_MUSIC_PENDING_T' + newTrack + '_MIME') || 'audio/mpeg');
-      props.setProperty('BACKGROUND_MUSIC_T' + newTrack + '_NAME', props.getProperty('BACKGROUND_MUSIC_PENDING_T' + newTrack + '_NAME') || ('Música ' + String(newTrack + 1)));
-      for (let newIndex = 0; newIndex < newTotal; newIndex++) {
-        const pendingKey = 'BACKGROUND_MUSIC_PENDING_T' + newTrack + '_PART_' + newIndex, newId = props.getProperty(pendingKey);
-        if (!newId) throw new Error('Uma parte da playlist não foi salva. Tente novamente.');
-        props.setProperty('BACKGROUND_MUSIC_T' + newTrack + '_PART_' + newIndex, newId);
-        props.deleteProperty(pendingKey);
-      }
-      props.deleteProperty('BACKGROUND_MUSIC_PENDING_T' + newTrack + '_PART_COUNT');
-      props.deleteProperty('BACKGROUND_MUSIC_PENDING_T' + newTrack + '_EXPECTED_PARTS');
-      props.deleteProperty('BACKGROUND_MUSIC_PENDING_T' + newTrack + '_MIME');
-      props.deleteProperty('BACKGROUND_MUSIC_PENDING_T' + newTrack + '_NAME');
-      props.deleteProperty('BACKGROUND_MUSIC_PENDING_T' + newTrack + '_COMPLETE');
-    }
-    props.setProperty('BACKGROUND_MUSIC_TRACK_COUNT', String(trackCount));
-    props.setProperty('BACKGROUND_MUSIC_READY', '1');
-    props.deleteProperty('BACKGROUND_MUSIC_PENDING_ID');
-    props.deleteProperty('BACKGROUND_MUSIC_PENDING_TRACK_COUNT');
-  }
-  return { status: 'ok', complete: trackComplete && trackIndex + 1 === trackCount };
-}
-
-function backgroundMusicResponse() {
-  const props = PropertiesService.getScriptProperties();
-  let trackCount = Number(props.getProperty('BACKGROUND_MUSIC_TRACK_COUNT')) || 0;
-  if (!trackCount && Number(props.getProperty('BACKGROUND_MUSIC_TOTAL_PARTS'))) trackCount = 1;
-  if (!trackCount || props.getProperty('BACKGROUND_MUSIC_READY') !== '1') return { available: false };
-  const tracks = [];
-  for (let track = 0; track < trackCount; track++) {
-    const parts = Number(props.getProperty('BACKGROUND_MUSIC_T' + track + '_PART_COUNT')) || (track === 0 ? Number(props.getProperty('BACKGROUND_MUSIC_TOTAL_PARTS')) || 0 : 0);
-    const mimeType = props.getProperty('BACKGROUND_MUSIC_T' + track + '_MIME') || (track === 0 ? props.getProperty('BACKGROUND_MUSIC_MIME') : '') || 'audio/mpeg';
-    if (!parts) return { available: false };
-    tracks.push({ parts: parts, mimeType: mimeType, name: props.getProperty('BACKGROUND_MUSIC_T' + track + '_NAME') || ('Música ' + String(track + 1)) });
-  }
-  return { available: true, tracks: tracks };
-}
-
-function backgroundMusicPartResponse(track, index) {
-  const props = PropertiesService.getScriptProperties();
-  const trackIndex = Number(track), partIndex = Number(index);
-  let trackCount = Number(props.getProperty('BACKGROUND_MUSIC_TRACK_COUNT')) || 0;
-  if (!trackCount && Number(props.getProperty('BACKGROUND_MUSIC_TOTAL_PARTS'))) trackCount = 1;
-  const totalParts = Number(props.getProperty('BACKGROUND_MUSIC_T' + trackIndex + '_PART_COUNT')) || (trackIndex === 0 ? Number(props.getProperty('BACKGROUND_MUSIC_TOTAL_PARTS')) || 0 : 0);
-  if (props.getProperty('BACKGROUND_MUSIC_READY') !== '1' || !Number.isInteger(trackIndex) || trackIndex < 0 || trackIndex >= trackCount || !Number.isInteger(partIndex) || partIndex < 0 || partIndex >= totalParts) return { error: 'Parte da música indisponível.' };
-  const folder = catalogAudioFolder(true), fileId = props.getProperty('BACKGROUND_MUSIC_T' + trackIndex + '_PART_' + partIndex) || (trackIndex === 0 ? props.getProperty('BACKGROUND_MUSIC_PART_' + partIndex) : '');
-  if (!folder || !fileId) return { error: 'Parte da música indisponível.' };
-  const file = DriveApp.getFileById(fileId);
-  if (!ensureAudioFileInFolder(file, folder)) return { error: 'Parte da música indisponível.' };
-  const blob = file.getBlob();
-  return { index: partIndex, data: 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes()) };
-}
-
-function removeBackgroundMusic() {
-  const props = PropertiesService.getScriptProperties();
-  let currentTrackCount = Number(props.getProperty('BACKGROUND_MUSIC_TRACK_COUNT')) || 0;
-  if (!currentTrackCount && Number(props.getProperty('BACKGROUND_MUSIC_TOTAL_PARTS'))) currentTrackCount = 1;
-  const pendingTrackCount = Number(props.getProperty('BACKGROUND_MUSIC_PENDING_TRACK_COUNT')) || 0;
-  for (let track = 0; track < Math.max(currentTrackCount, pendingTrackCount); track++) {
-    const currentCount = Number(props.getProperty('BACKGROUND_MUSIC_T' + track + '_PART_COUNT')) || (track === 0 ? Number(props.getProperty('BACKGROUND_MUSIC_TOTAL_PARTS')) || 0 : 0);
-    const pendingCount = Number(props.getProperty('BACKGROUND_MUSIC_PENDING_T' + track + '_PART_COUNT')) || 0;
-    for (let index = 0; index < Math.max(currentCount, pendingCount); index++) {
-      const keys = ['BACKGROUND_MUSIC_T' + track + '_PART_' + index,'BACKGROUND_MUSIC_PENDING_T' + track + '_PART_' + index];
-      if (track === 0) keys.push('BACKGROUND_MUSIC_PART_' + index);
-      keys.forEach(key=>{const fileId=props.getProperty(key);if(fileId){try{DriveApp.getFileById(fileId).setTrashed(true);}catch(error){}}props.deleteProperty(key);});
-    }
-    ['BACKGROUND_MUSIC_T' + track + '_PART_COUNT','BACKGROUND_MUSIC_T' + track + '_MIME','BACKGROUND_MUSIC_T' + track + '_NAME','BACKGROUND_MUSIC_PENDING_T' + track + '_PART_COUNT','BACKGROUND_MUSIC_PENDING_T' + track + '_EXPECTED_PARTS','BACKGROUND_MUSIC_PENDING_T' + track + '_MIME','BACKGROUND_MUSIC_PENDING_T' + track + '_NAME','BACKGROUND_MUSIC_PENDING_T' + track + '_COMPLETE'].forEach(key=>props.deleteProperty(key));
-  }
-  const legacyPendingTotal = Number(props.getProperty('BACKGROUND_MUSIC_PENDING_TOTAL')) || 0;
-  for (let index = 0; index < legacyPendingTotal; index++) {
-    const key = 'BACKGROUND_MUSIC_PENDING_PART_' + index, fileId = props.getProperty(key);
-    if (fileId) { try { DriveApp.getFileById(fileId).setTrashed(true); } catch (error) {} }
-    props.deleteProperty(key);
-  }
-  ['BACKGROUND_MUSIC_TRACK_COUNT','BACKGROUND_MUSIC_TOTAL_PARTS','BACKGROUND_MUSIC_PENDING_TRACK_COUNT','BACKGROUND_MUSIC_PENDING_TOTAL','BACKGROUND_MUSIC_PENDING_ID','BACKGROUND_MUSIC_PENDING_MIME','BACKGROUND_MUSIC_MIME','BACKGROUND_MUSIC_READY'].forEach(key=>props.deleteProperty(key));
-  return { status: 'ok' };
-}
-
-function removeBackgroundMusicTrack(trackIndex) {
-  trackIndex = Number(trackIndex);
-  const props = PropertiesService.getScriptProperties();
-  let trackCount = Number(props.getProperty('BACKGROUND_MUSIC_TRACK_COUNT')) || 0;
-  if (!trackCount && Number(props.getProperty('BACKGROUND_MUSIC_TOTAL_PARTS'))) trackCount = 1;
-  if (!Number.isInteger(trackIndex) || trackIndex < 0 || trackIndex >= trackCount) throw new Error('A música escolhida não está mais na playlist. Atualize a lista e tente novamente.');
-  const tracks = [];
-  for (let track = 0; track < trackCount; track++) {
-    const total = Number(props.getProperty('BACKGROUND_MUSIC_T' + track + '_PART_COUNT')) || (track === 0 ? Number(props.getProperty('BACKGROUND_MUSIC_TOTAL_PARTS')) || 0 : 0);
-    const partIds = [];
-    for (let index = 0; index < total; index++) partIds.push(props.getProperty('BACKGROUND_MUSIC_T' + track + '_PART_' + index) || (track === 0 ? props.getProperty('BACKGROUND_MUSIC_PART_' + index) : ''));
-    const item = { parts: total, mimeType: props.getProperty('BACKGROUND_MUSIC_T' + track + '_MIME') || (track === 0 ? props.getProperty('BACKGROUND_MUSIC_MIME') : '') || 'audio/mpeg', name: props.getProperty('BACKGROUND_MUSIC_T' + track + '_NAME') || ('Música ' + String(track + 1)), partIds: partIds };
-    if (track === trackIndex) {
-      item.partIds.forEach(fileId => { if (fileId) { try { DriveApp.getFileById(fileId).setTrashed(true); } catch (error) {} } });
-    } else tracks.push(item);
-  }
-  for (let track = 0; track < trackCount; track++) {
-    const total = Number(props.getProperty('BACKGROUND_MUSIC_T' + track + '_PART_COUNT')) || (track === 0 ? Number(props.getProperty('BACKGROUND_MUSIC_TOTAL_PARTS')) || 0 : 0);
-    for (let index = 0; index < total; index++) {
-      props.deleteProperty('BACKGROUND_MUSIC_T' + track + '_PART_' + index);
-      if (track === 0) props.deleteProperty('BACKGROUND_MUSIC_PART_' + index);
-    }
-    ['BACKGROUND_MUSIC_T' + track + '_PART_COUNT','BACKGROUND_MUSIC_T' + track + '_MIME','BACKGROUND_MUSIC_T' + track + '_NAME'].forEach(key => props.deleteProperty(key));
-  }
-  props.deleteProperty('BACKGROUND_MUSIC_TOTAL_PARTS');props.deleteProperty('BACKGROUND_MUSIC_MIME');
-  tracks.forEach((item, track) => {
-    props.setProperty('BACKGROUND_MUSIC_T' + track + '_PART_COUNT', String(item.parts));
-    props.setProperty('BACKGROUND_MUSIC_T' + track + '_MIME', item.mimeType);
-    props.setProperty('BACKGROUND_MUSIC_T' + track + '_NAME', item.name);
-    item.partIds.forEach((fileId, index) => { if (fileId) props.setProperty('BACKGROUND_MUSIC_T' + track + '_PART_' + index, fileId); });
-  });
-  if (tracks.length) {
-    props.setProperty('BACKGROUND_MUSIC_TRACK_COUNT', String(tracks.length));
-    props.setProperty('BACKGROUND_MUSIC_READY', '1');
-  } else {
-    props.deleteProperty('BACKGROUND_MUSIC_TRACK_COUNT');
-    props.deleteProperty('BACKGROUND_MUSIC_READY');
-  }
-  return { status: 'ok', removedName: 'Música ' + String(trackIndex + 1), trackCount: tracks.length };
-}
-
-function removeDailyAudio() {
-  const props = PropertiesService.getScriptProperties();
-  const totalParts = Number(props.getProperty('DAILY_AUDIO_TOTAL_PARTS')) || 0;
-  for (let index = 0; index < totalParts; index++) {
-    const key = 'DAILY_AUDIO_PART_' + index, fileId = props.getProperty(key);
-    if (fileId) { try { DriveApp.getFileById(fileId).setTrashed(true); } catch (error) {} }
-    props.deleteProperty(key);
-  }
-  const legacyId = props.getProperty('DAILY_AUDIO_FILE_ID');
-  if (legacyId) { try { DriveApp.getFileById(legacyId).setTrashed(true); } catch (error) {} }
-  ['DAILY_AUDIO_DAY','DAILY_AUDIO_TOTAL_PARTS','DAILY_AUDIO_READY','DAILY_AUDIO_MIME_TYPE','DAILY_AUDIO_FILE_ID'].forEach(key=>props.deleteProperty(key));
-  return { status: 'ok' };
-}
-
-function resetCatalogAudio() {
-  const props = PropertiesService.getScriptProperties();
-  removeBackgroundMusic();
-  const voiceParts = Number(props.getProperty('DAILY_AUDIO_TOTAL_PARTS')) || 0;
-  for (let index = 0; index < voiceParts; index++) {
-    const key = 'DAILY_AUDIO_PART_' + index, fileId = props.getProperty(key);
-    if (fileId) { try { DriveApp.getFileById(fileId).setTrashed(true); } catch (error) {} }
-    props.deleteProperty(key);
-  }
-  const legacyVoiceId = props.getProperty('DAILY_AUDIO_FILE_ID');
-  if (legacyVoiceId) { try { DriveApp.getFileById(legacyVoiceId).setTrashed(true); } catch (error) {} }
-  const folder = catalogAudioFolder(false);
-  if (folder) { const files = folder.getFiles(); while (files.hasNext()) files.next().setTrashed(true); }
-  ['DAILY_AUDIO_DAY','DAILY_AUDIO_TOTAL_PARTS','DAILY_AUDIO_READY','DAILY_AUDIO_MIME_TYPE','DAILY_AUDIO_FILE_ID'].forEach(key=>props.deleteProperty(key));
-  props.deleteProperty(AUDIO_FOLDER_PROPERTY);
-  ScriptApp.getProjectTriggers().forEach(trigger=>{if(trigger.getHandlerFunction()==='cleanupExpiredDailyAudio')ScriptApp.deleteTrigger(trigger);});
 }
 
 // Execute uma vez no editor para autorizar o acesso ao Drive.
@@ -748,7 +391,6 @@ function resetCatalogSystem(payload) {
     const files = folder.getFiles();
     while (files.hasNext()) files.next().setTrashed(true);
   }
-  resetCatalogAudio();
   writeChunkedData(getOrCreateSheet(SpreadsheetApp.getActiveSpreadsheet(), 'Pratos'), '[]');
   const resetAt = Date.now();
   writeChunkedData(getOrCreateSheet(SpreadsheetApp.getActiveSpreadsheet(), 'Configuracoes'), JSON.stringify({ resetAt: resetAt }));
@@ -798,22 +440,6 @@ function currentCatalogResetAt(ss) {
 
 function doGet(e) {
   const params = (e && e.parameter) || {};
-  if (params.action === 'dailyAudio') {
-    try { return jsonOutput(dailyAudioResponse(params.day, params.played)); }
-    catch (error) { return jsonOutput({ available: false, error: 'Não foi possível carregar o áudio de hoje.' }); }
-  }
-  if (params.action === 'dailyAudioPart') {
-    try { return jsonOutput(dailyAudioPartResponse(params.day, params.index)); }
-    catch (error) { return jsonOutput({ error: 'Não foi possível carregar esta parte do áudio.' }); }
-  }
-  if (params.action === 'backgroundMusic') {
-    try { return jsonOutput(backgroundMusicResponse()); }
-    catch (error) { return jsonOutput({ available: false, error: 'Não foi possível carregar a música de fundo.' }); }
-  }
-  if (params.action === 'backgroundMusicPart') {
-    try { return jsonOutput(backgroundMusicPartResponse(params.track, params.index)); }
-    catch (error) { return jsonOutput({ error: 'Não foi possível carregar esta parte da música.' }); }
-  }
   if (params.action === 'shortenUrl') {
     const longUrl = String(params.url || '').trim();
     if (longUrl.length > 2048 || !/^https:\/\/[^\s"'<>]+$/i.test(longUrl)) {
@@ -846,7 +472,18 @@ function doGet(e) {
     try { return jsonOutput(catalogImagesResponse()); }
     catch (error) { return jsonOutput({ images: [], error: 'Nao foi possivel listar as fotos.' }); }
   }
-  if (params.action === 'catalogStatus') {
+  if (params.action === 'ownerInformation') {
+    if (String(params.code || '') !== '*1410*') return jsonOutput({ available: false, error: 'Código inválido.' });
+    try {
+      const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Informacoes do proprietario');
+      if (!sheet || sheet.getLastRow() < 2) return jsonOutput({ available: false });
+      const values = sheet.getRange(2, 1, sheet.getLastRow() - 1, 2).getDisplayValues();
+      const fields = Object.fromEntries(values.filter(row => row[0]).map(row => [row[0], row[1]]));
+      return jsonOutput({ available: true, information: { notes: fields['Anotações'] || '', email: fields['E-mail'] || '', github: fields['GitHub'] || '', scriptUrl: fields['URL do script'] || '' } });
+    } catch (error) {
+      return jsonOutput({ available: false, error: 'Não foi possível ler as informações da planilha.' });
+    }
+  }  if (params.action === 'catalogStatus') {
     const key = String(params.revision || '');
     if (!/^[A-Za-z0-9_-]{1,100}$/.test(key)) return jsonOutput({ status: 'invalid' });
     const status = CacheService.getScriptCache().get('catalog:' + key);
@@ -904,26 +541,6 @@ function doPost(e) {
       const ad = generateDishAdvertisement(payload);
       CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify({ status: 'ok', ad: ad }), 600);
     }
-    if (payload.action === 'saveDailyAudioPart' && catalogRevision) {
-      const savedAudio = saveDailyAudioPart(payload);
-      CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify(savedAudio), 600);
-    }
-    if (payload.action === 'removeDailyAudio' && catalogRevision) {
-      const removedAudio = removeDailyAudio();
-      CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify(removedAudio), 600);
-    }
-    if (payload.action === 'saveBackgroundMusicPart' && catalogRevision) {
-      const savedMusic = saveBackgroundMusicPart(payload);
-      CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify(savedMusic), 600);
-    }
-    if (payload.action === 'removeBackgroundMusic' && catalogRevision) {
-      const removedMusic = removeBackgroundMusic();
-      CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify(removedMusic), 600);
-    }
-    if (payload.action === 'removeBackgroundMusicTrack' && catalogRevision) {
-      const removedMusicTrack = removeBackgroundMusicTrack(payload.trackIndex);
-      CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify(removedMusicTrack), 600);
-    }
     if (payload.action === 'resetPlatform' && catalogRevision) {
       const resetAt = resetCatalogSystem(payload);
       CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify({ status: 'ok', resetAt: resetAt }), 21600);
@@ -957,19 +574,12 @@ function doPost(e) {
       manageDriveAccount(payload);
       CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify({ status: 'ok' }), 21600);
     }
+
     if (payload.action === 'saveOwnerInformation' && catalogRevision) {
       const information = payload.information || {};
       const sheet = getOrCreateSheet(ss, 'Informacoes do proprietario');
       const plainText = value => { const text = String(value || '').slice(0, 49000); return /^[=+\-@]/.test(text) ? "'" + text : text; };
-      const rows = [
-        ['Campo', 'Valor'],
-        ['Anotações', plainText(information.notes)],
-        ['E-mail', plainText(information.email)],
-        ['GitHub', plainText(information.github)],
-        ['URL do script', plainText(information.scriptUrl)],
-        ['Senhas', plainText(information.secrets)],
-        ['Atualizado em', Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss')]
-      ];
+      const rows = [['Campo', 'Valor'], ['Anotações', plainText(information.notes)], ['E-mail', plainText(information.email)], ['GitHub', plainText(information.github)], ['URL do script', plainText(information.scriptUrl)], ['Atualizado em', Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss')]];
       sheet.clearContents();
       sheet.getRange(1, 1, rows.length, 2).setNumberFormat('@');
       sheet.getRange(1, 1, rows.length, 2).setValues(rows);
@@ -977,7 +587,6 @@ function doPost(e) {
       sheet.autoResizeColumns(1, 2);
       CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify({ status: 'ok' }), 21600);
     }
-
     if (payload.action === 'saveDishes' && payload.dishes) {
       if (Number(payload.resetAt) < currentCatalogResetAt(ss)) throw new Error('O catálogo foi zerado. Atualize a página antes de sincronizar.');
       const storedDishes = storeCatalogImages(payload.dishes);
@@ -1018,12 +627,9 @@ function generateDishAdvertisement(payload) {
   const name = String(payload.name || '').trim().slice(0, 100);
   if (!name) throw new Error('Informe o nome do produto ou serviço.');
   const prompt = [
-    'Escreva um texto publicitário profissional, claro, natural e convincente em português do Brasil para a vitrine de uma empresa.',
-    'Use o nome do produto ou serviço como base do texto e a categoria apenas para escolher uma abertura adequada. Desenvolva a apresentação com detalhes que façam sentido pelo próprio nome e convide o cliente a pedir mais informações ou fazer o pedido.',
-    'Se a categoria for Serviço ou Serviços, comece com "Fazemos". Se for Produto ou Produtos, comece com "Temos". Para qualquer outra categoria, escolha uma abertura profissional e natural que combine com a categoria.',
-    'Não há limite fixo de palavras. Escreva o suficiente para ficar claro e profissional, sem repetir ideias nem alongar sem necessidade.',
-    'Retorne somente o texto da propaganda, sem título, sem aspas e sem rótulos como "Propaganda:". Não invente características específicas, materiais, prazos, descontos ou benefícios que não estejam claramente indicados no nome.',
-    'Categoria (usada somente para escolher o começo): ' + String(payload.category || '').slice(0, 80),
+    'Crie uma propaganda curta, atraente e natural em português do Brasil para um catálogo digital, baseada somente no nome informado.',
+    'Responda somente com uma frase de no máximo 20 palavras.',
+    'Não use categoria, descrição ou especificações. Não invente características, benefícios, materiais, prazos ou descontos.',
     'Nome do produto ou serviço: ' + name
   ].join('\n');
   const response = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
