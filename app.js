@@ -1,7 +1,7 @@
 (() => {
   'use strict';
   // Para transferir o backend para outra conta, atualize esta URL e publique o site.
-  const FIXED_API_URL = 'https://script.google.com/macros/s/AKfycbzn6qSaCH-qnPbsmElZCx_Oerlz2ueQjIVgD-9AjGVf8gN0NGbSaSP8PYDmTahg6Ac/exec';
+  const FIXED_API_URL = 'https://script.google.com/macros/s/AKfycbyFqZVh88U6mjSC7uhhZvUbz6kbyfNv9hjhGD9xxbK-yQ_74gq0y-O_Nypd2r5hu1Jp/exec';
   const MAINTENANCE_API_KEY = 'assisMaintenanceApiUrl';
   const savedMaintenanceApiUrl = localStorage.getItem(MAINTENANCE_API_KEY) || '';
   let API_URL = savedMaintenanceApiUrl || FIXED_API_URL;
