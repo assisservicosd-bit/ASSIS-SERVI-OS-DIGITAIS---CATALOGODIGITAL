@@ -1,5 +1,6 @@
 const CHUNK_SIZE = 45000;
 const DRIVE_FOLDER_PROPERTY = 'CATALOG_DRIVE_FOLDER_ID';
+const AUDIO_FOLDER_PROPERTY = 'CATALOG_AUDIO_FOLDER_ID';
 const WHATSAPP_COVER_PROPERTY = 'WHATSAPP_COVER_FILE_ID';
 
 function githubCoverConfigured() {
@@ -163,6 +164,29 @@ function catalogDriveFolder(create) {
   return folder;
 }
 
+function catalogAudioFolder(create) {
+  const properties = PropertiesService.getScriptProperties();
+  const id = properties.getProperty(AUDIO_FOLDER_PROPERTY);
+  if (id) return DriveApp.getFolderById(id);
+  if (!create) return null;
+  const folder = DriveApp.createFolder('Audios do catalogo');
+  properties.setProperty(AUDIO_FOLDER_PROPERTY, folder.getId());
+  return folder;
+}
+
+function ensureAudioFileInFolder(file, folder) {
+  const parents = file.getParents();
+  let belongs = false;
+  while (parents.hasNext()) if (parents.next().getId() === folder.getId()) belongs = true;
+  if (belongs) return true;
+  const oldAudioFolder = catalogDriveFolder(false), oldParents = file.getParents();
+  let wasInPhotoFolder = false;
+  while (oldParents.hasNext()) if (oldAudioFolder && oldParents.next().getId() === oldAudioFolder.getId()) wasInPhotoFolder = true;
+  if (!wasInPhotoFolder || !file.getMimeType().startsWith('audio/')) return false;
+  file.moveTo(folder);
+  return true;
+}
+
 function dailyAudioToday() {
   return Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd');
 }
@@ -205,7 +229,7 @@ function saveDailyAudioPart(payload) {
   const bytes = Utilities.base64Decode(match[2]);
   if (bytes.length > 4194304) throw new Error('A parte de áudio ultrapassou 4 MB. Tente gravar novamente.');
   const extension = { 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav' }[match[1]] || 'webm';
-  const folder = catalogDriveFolder(true);
+  const folder = catalogAudioFolder(true);
   const props = PropertiesService.getScriptProperties();
   if (index === 0) {
     const oldTotal = Number(props.getProperty('DAILY_AUDIO_TOTAL_PARTS')) || 0;
@@ -234,8 +258,25 @@ function dailyAudioResponse(day, played) {
   cleanupExpiredDailyAudio();
   if (String(day || '') !== dailyAudioToday()) return { available: false };
   const props = PropertiesService.getScriptProperties();
-  const totalParts = Number(props.getProperty('DAILY_AUDIO_TOTAL_PARTS')) || 0;
+  let totalParts = Number(props.getProperty('DAILY_AUDIO_TOTAL_PARTS')) || 0;
+  const legacyId = props.getProperty('DAILY_AUDIO_FILE_ID');
+  if (!totalParts && legacyId && props.getProperty('DAILY_AUDIO_DAY') === dailyAudioToday()) {
+    const legacyFile = DriveApp.getFileById(legacyId), folder = catalogAudioFolder(true);
+    if (legacyFile.getMimeType().startsWith('audio/') && ensureAudioFileInFolder(legacyFile, folder)) {
+      props.setProperty('DAILY_AUDIO_PART_0', legacyId);
+      props.setProperty('DAILY_AUDIO_TOTAL_PARTS', '1');
+      props.setProperty('DAILY_AUDIO_MIME_TYPE', legacyFile.getMimeType());
+      props.setProperty('DAILY_AUDIO_READY', '1');
+      props.deleteProperty('DAILY_AUDIO_FILE_ID');
+      totalParts = 1;
+    }
+  }
   if (!totalParts || props.getProperty('DAILY_AUDIO_READY') !== '1' || props.getProperty('DAILY_AUDIO_DAY') !== dailyAudioToday()) return { available: false };
+  const audioFolder = catalogAudioFolder(true);
+  for (let index = 0; index < totalParts; index++) {
+    const fileId = props.getProperty('DAILY_AUDIO_PART_' + index);
+    if (fileId && !ensureAudioFileInFolder(DriveApp.getFileById(fileId), audioFolder)) return { available: false };
+  }
   if (String(played || '') === '1') return { available: true, day: dailyAudioToday() };
   return { available: true, day: dailyAudioToday(), parts: totalParts, mimeType: props.getProperty('DAILY_AUDIO_MIME_TYPE') || 'audio/webm' };
 }
@@ -247,15 +288,12 @@ function dailyAudioPartResponse(day, index) {
   const partIndex = Number(index);
   const totalParts = Number(props.getProperty('DAILY_AUDIO_TOTAL_PARTS')) || 0;
   if (props.getProperty('DAILY_AUDIO_READY') !== '1' || props.getProperty('DAILY_AUDIO_DAY') !== dailyAudioToday() || !Number.isInteger(partIndex) || partIndex < 0 || partIndex >= totalParts) return { error: 'Parte do áudio indisponível.' };
-  const folder = catalogDriveFolder(false);
+  const folder = catalogAudioFolder(true);
   if (!folder) return { error: 'Pasta de áudio indisponível.' };
   const fileId = props.getProperty('DAILY_AUDIO_PART_' + partIndex);
   if (!fileId) return { error: 'Parte do áudio indisponível.' };
   const file = DriveApp.getFileById(fileId);
-  const parents = file.getParents();
-  let belongs = false;
-  while (parents.hasNext()) if (parents.next().getId() === folder.getId()) belongs = true;
-  if (!belongs || !file.getMimeType().startsWith('audio/')) return { error: 'Parte do áudio indisponível.' };
+  if (!ensureAudioFileInFolder(file, folder)) return { error: 'Parte do áudio indisponível.' };
   const blob = file.getBlob();
   return { index: partIndex, data: 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes()) };
 }
@@ -280,7 +318,7 @@ function saveBackgroundMusicPart(payload) {
     throw new Error('A ordem das partes da música foi interrompida. Selecione o arquivo e tente novamente.');
   }
   const extension = { 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav' }[match[1]] || 'audio';
-  const folder = catalogDriveFolder(true);
+  const folder = catalogAudioFolder(true);
   const file = folder.createFile(Utilities.newBlob(Utilities.base64Decode(match[2]), match[1], 'Musica de fundo ' + String(index + 1).padStart(4, '0') + '.' + extension));
   props.setProperty('BACKGROUND_MUSIC_PENDING_PART_' + index, file.getId());
   if (index + 1 === totalParts) {
@@ -318,12 +356,10 @@ function backgroundMusicPartResponse(index) {
   const props = PropertiesService.getScriptProperties();
   const partIndex = Number(index), totalParts = Number(props.getProperty('BACKGROUND_MUSIC_TOTAL_PARTS')) || 0;
   if (props.getProperty('BACKGROUND_MUSIC_READY') !== '1' || !Number.isInteger(partIndex) || partIndex < 0 || partIndex >= totalParts) return { error: 'Parte da música indisponível.' };
-  const folder = catalogDriveFolder(false), fileId = props.getProperty('BACKGROUND_MUSIC_PART_' + partIndex);
+  const folder = catalogAudioFolder(true), fileId = props.getProperty('BACKGROUND_MUSIC_PART_' + partIndex);
   if (!folder || !fileId) return { error: 'Parte da música indisponível.' };
-  const file = DriveApp.getFileById(fileId), parents = file.getParents();
-  let belongs = false;
-  while (parents.hasNext()) if (parents.next().getId() === folder.getId()) belongs = true;
-  if (!belongs || !file.getMimeType().startsWith('audio/')) return { error: 'Parte da música indisponível.' };
+  const file = DriveApp.getFileById(fileId);
+  if (!ensureAudioFileInFolder(file, folder)) return { error: 'Parte da música indisponível.' };
   const blob = file.getBlob();
   return { index: partIndex, data: 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes()) };
 }
@@ -341,6 +377,24 @@ function removeBackgroundMusic() {
   });
   ['BACKGROUND_MUSIC_TOTAL_PARTS','BACKGROUND_MUSIC_PENDING_TOTAL','BACKGROUND_MUSIC_PENDING_ID','BACKGROUND_MUSIC_PENDING_MIME','BACKGROUND_MUSIC_MIME','BACKGROUND_MUSIC_READY'].forEach(key=>props.deleteProperty(key));
   return { status: 'ok' };
+}
+
+function resetCatalogAudio() {
+  const props = PropertiesService.getScriptProperties();
+  removeBackgroundMusic();
+  const voiceParts = Number(props.getProperty('DAILY_AUDIO_TOTAL_PARTS')) || 0;
+  for (let index = 0; index < voiceParts; index++) {
+    const key = 'DAILY_AUDIO_PART_' + index, fileId = props.getProperty(key);
+    if (fileId) { try { DriveApp.getFileById(fileId).setTrashed(true); } catch (error) {} }
+    props.deleteProperty(key);
+  }
+  const legacyVoiceId = props.getProperty('DAILY_AUDIO_FILE_ID');
+  if (legacyVoiceId) { try { DriveApp.getFileById(legacyVoiceId).setTrashed(true); } catch (error) {} }
+  const folder = catalogAudioFolder(false);
+  if (folder) { const files = folder.getFiles(); while (files.hasNext()) files.next().setTrashed(true); }
+  ['DAILY_AUDIO_DAY','DAILY_AUDIO_TOTAL_PARTS','DAILY_AUDIO_READY','DAILY_AUDIO_MIME_TYPE','DAILY_AUDIO_FILE_ID'].forEach(key=>props.deleteProperty(key));
+  props.deleteProperty(AUDIO_FOLDER_PROPERTY);
+  ScriptApp.getProjectTriggers().forEach(trigger=>{if(trigger.getHandlerFunction()==='cleanupExpiredDailyAudio')ScriptApp.deleteTrigger(trigger);});
 }
 
 // Execute uma vez no editor para autorizar o acesso ao Drive.
@@ -571,6 +625,7 @@ function resetCatalogSystem(payload) {
     const files = folder.getFiles();
     while (files.hasNext()) files.next().setTrashed(true);
   }
+  resetCatalogAudio();
   writeChunkedData(getOrCreateSheet(SpreadsheetApp.getActiveSpreadsheet(), 'Pratos'), '[]');
   const resetAt = Date.now();
   writeChunkedData(getOrCreateSheet(SpreadsheetApp.getActiveSpreadsheet(), 'Configuracoes'), JSON.stringify({ resetAt: resetAt }));

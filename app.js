@@ -412,7 +412,7 @@
   const backgroundMusicPlayer=$('#backgroundMusicAudio'),backgroundMusicPlayButton=$('#backgroundMusicPlay');
   function setBackgroundMusicSource(blob){
     if(backgroundMusicPlayer.dataset.objectUrl)URL.revokeObjectURL(backgroundMusicPlayer.dataset.objectUrl);
-    backgroundMusicPlayer.pause();backgroundMusicPlayer.loop=true;backgroundMusicPlayer.volume=0.15;
+    backgroundMusicPlayer.pause();backgroundMusicPlayer.loop=true;backgroundMusicPlayer.volume=0.02;
     backgroundMusicPlayer.dataset.objectUrl=URL.createObjectURL(blob);backgroundMusicPlayer.src=backgroundMusicPlayer.dataset.objectUrl;
     backgroundMusicPlayButton.hidden=true;
   }
@@ -423,7 +423,7 @@
   }
   async function startBackgroundMusic(){
     if(!backgroundMusicPlayer.src)return;
-    backgroundMusicPlayer.volume=0.15;
+    backgroundMusicPlayer.volume=0.02;
     try{await backgroundMusicPlayer.play();backgroundMusicPlayButton.hidden=true;}
     catch(error){backgroundMusicPlayButton.hidden=false;}
   }
@@ -926,7 +926,7 @@
   const dishAudioView=document.createElement('section');
   dishAudioView.className='dish-admin-view audio-admin-view';
   dishAudioView.hidden=true;
-  dishAudioView.innerHTML='<section class="audio-admin-card"><h3>Recado de voz do dia</h3><p>Grave um recado. Depois você pode ouvir e decidir se quer enviar ao Google Drive.</p><button type="button" class="primary-button" id="recordDailyAudio">Gravar áudio</button><audio id="dailyVoicePreview" controls preload="none" hidden></audio><div class="audio-admin-actions" id="dailyVoiceActions" hidden><button type="button" class="primary-button" id="saveDailyVoice">Salvar recado no Google Drive</button><button type="button" class="text-button" id="discardDailyVoice">Gravar novamente</button></div><p id="dailyVoiceStatus" class="audio-admin-status" aria-live="polite"></p></section><section class="audio-admin-card"><h3>Música de fundo</h3><p>Escolha uma música para tocar em volume baixo enquanto a página estiver aberta. Você pode ouvir antes de salvar.</p><label>Selecionar arquivo de áudio<input id="backgroundMusicFile" type="file" accept="audio/*"></label><audio id="backgroundMusicPreview" controls preload="none" hidden></audio><div class="audio-admin-actions"><button type="button" class="primary-button" id="saveBackgroundMusic" disabled>Salvar música no Google Drive</button><button type="button" class="text-button" id="removeBackgroundMusic" hidden>Apagar música do Google Drive</button></div><p id="backgroundMusicStatus" class="audio-admin-status" aria-live="polite"></p></section>';
+  dishAudioView.innerHTML='<section class="audio-admin-card"><h3>Recado de voz do dia</h3><p>Grave um recado. Depois você pode ouvir e decidir se quer enviar ao Google Drive.</p><button type="button" class="primary-button" id="recordDailyAudio">Gravar áudio</button><audio id="dailyVoicePreview" controls preload="none" hidden></audio><div class="audio-admin-actions" id="dailyVoiceActions" hidden><button type="button" class="primary-button" id="saveDailyVoice">Salvar recado no Google Drive</button><button type="button" class="text-button" id="discardDailyVoice">Gravar novamente</button></div><p id="dailyVoiceStatus" class="audio-admin-status" aria-live="polite"></p></section><section class="audio-admin-card"><h3>Música de fundo</h3><p>Escolha uma música para tocar bem baixinho, a 2% do volume, enquanto a página estiver aberta. Você pode ouvir antes de salvar.</p><label>Selecionar arquivo de áudio<input id="backgroundMusicFile" type="file" accept="audio/*"></label><audio id="backgroundMusicPreview" controls preload="none" hidden></audio><div class="audio-admin-actions"><button type="button" class="primary-button" id="saveBackgroundMusic" disabled>Salvar música no Google Drive</button><button type="button" class="text-button" id="removeBackgroundMusic" hidden>Apagar música do Google Drive</button></div><p id="backgroundMusicStatus" class="audio-admin-status" aria-live="polite"></p></section>';
   dishFormView.append($('#dishForm'));
   dishProductsView.append($('#adminList'));
   dishPanel.replaceChildren(dishAdminTabs,dishFormView,dishProductsView,dishAudioView);
@@ -1016,7 +1016,7 @@
     if(backgroundMusicPreviewUrl)URL.revokeObjectURL(backgroundMusicPreviewUrl);
     backgroundMusicPreviewUrl='';
     if(!selectedBackgroundMusic){backgroundMusicPreview.hidden=true;saveBackgroundMusicButton.disabled=true;return;}
-    backgroundMusicPreviewUrl=URL.createObjectURL(selectedBackgroundMusic);backgroundMusicPreview.src=backgroundMusicPreviewUrl;backgroundMusicPreview.volume=0.15;backgroundMusicPreview.hidden=false;saveBackgroundMusicButton.disabled=false;
+    backgroundMusicPreviewUrl=URL.createObjectURL(selectedBackgroundMusic);backgroundMusicPreview.src=backgroundMusicPreviewUrl;backgroundMusicPreview.volume=0.05;backgroundMusicPreview.hidden=false;saveBackgroundMusicButton.disabled=false;
     backgroundMusicStatus.textContent='Ouça a música. Ao salvar, a versão atual do Drive será substituída.';
   });
   saveBackgroundMusicButton.addEventListener('click',async()=>{
