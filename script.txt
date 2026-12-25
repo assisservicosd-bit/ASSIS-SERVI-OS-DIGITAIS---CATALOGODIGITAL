@@ -957,6 +957,26 @@ function doPost(e) {
       manageDriveAccount(payload);
       CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify({ status: 'ok' }), 21600);
     }
+    if (payload.action === 'saveOwnerInformation' && catalogRevision) {
+      const information = payload.information || {};
+      const sheet = getOrCreateSheet(ss, 'Informacoes do proprietario');
+      const plainText = value => { const text = String(value || '').slice(0, 49000); return /^[=+\-@]/.test(text) ? "'" + text : text; };
+      const rows = [
+        ['Campo', 'Valor'],
+        ['Anotações', plainText(information.notes)],
+        ['E-mail', plainText(information.email)],
+        ['GitHub', plainText(information.github)],
+        ['URL do script', plainText(information.scriptUrl)],
+        ['Senhas', plainText(information.secrets)],
+        ['Atualizado em', Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss')]
+      ];
+      sheet.clearContents();
+      sheet.getRange(1, 1, rows.length, 2).setNumberFormat('@');
+      sheet.getRange(1, 1, rows.length, 2).setValues(rows);
+      sheet.setFrozenRows(1);
+      sheet.autoResizeColumns(1, 2);
+      CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify({ status: 'ok' }), 21600);
+    }
 
     if (payload.action === 'saveDishes' && payload.dishes) {
       if (Number(payload.resetAt) < currentCatalogResetAt(ss)) throw new Error('O catálogo foi zerado. Atualize a página antes de sincronizar.');
