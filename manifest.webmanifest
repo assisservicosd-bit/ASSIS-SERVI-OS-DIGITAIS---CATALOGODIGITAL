@@ -10,6 +10,8 @@
   "background_color": "#fff8ed",
   "theme_color": "#a83220",
   "icons": [
-    { "src": "./icon.ico", "sizes": "16x16 32x32 48x48", "type": "image/x-icon", "purpose": "any maskable" }
+    { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./icon-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }
