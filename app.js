@@ -450,13 +450,11 @@
   }
   async function playDailyAudio(){
     const day=dailyAudioDay();
-    let alreadyPlayed=false;try{alreadyPlayed=localStorage.getItem('assisDailyAudioPlayedDate')===day;}catch(error){}
     try{
-      const response=await fetch(catalogEndpoint('dailyAudio',{day,played:alreadyPlayed?'1':'0'}),{cache:'no-store'});
+      const response=await fetch(catalogEndpoint('dailyAudio',{day}),{cache:'no-store'});
       if(!response.ok){void startBackgroundMusic();return;}
       const result=await response.json();
       if(!result.available){dailyAudioPlayButton.hidden=true;void startBackgroundMusic();return;}
-      if(alreadyPlayed){dailyAudioPlayButton.hidden=true;void startBackgroundMusic();return;}
       if(!Number.isInteger(result.parts)||result.parts<1)return;
       const audioParts=[];
       for(let index=0;index<result.parts;index++){
@@ -478,7 +476,6 @@
       const play=async()=>{
         try{
           await dailyAudioPlayer.play();
-          try{localStorage.setItem('assisDailyAudioPlayedDate',day);}catch(error){}
           dailyAudioPlayButton.hidden=true;
         }catch(error){dailyAudioPlayButton.hidden=false;}
       };
