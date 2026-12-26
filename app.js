@@ -605,6 +605,7 @@
         <div class="food-bottom"><span class="food-more" aria-hidden="true">+</span></div></div>
       </article>`;
     }).join(''):`<div class="empty-state"><b>${query?'Nenhum resultado encontrado':'Novidades em breve'}</b>${query?'Tente buscar outro produto ou serviço.':'Ainda não há itens nesta categoria.'}</div>`;
+    if($('#adminDialog').open&&$('#panel-affiliates')?.closest('.dish-admin-view')?.hidden===false)renderAffiliateAdmin();
     dishSlideTimer=setInterval(()=>{for(const dish of filtered){const images=dishImages(dish);if(images.length<2)continue;const card=document.querySelector(`#foodGrid [data-food="${CSS.escape(dish.id)}"]`);const photo=card?.querySelector('.food-photo');if(!photo)continue;const next=(Number(card.dataset.slideIndex||0)+1)%images.length;card.dataset.slideIndex=String(next);setDishImage(photo,images[next]);}},3500);
   }
   function dishCreatedAt(dish){
@@ -919,6 +920,7 @@
   function setDishAdminView(view){
     const showProducts=view==='products';
     const showAffiliates=view==='affiliates';
+    affiliatePanel.hidden=!showAffiliates;
     dishFormView.hidden=showProducts||showAffiliates;
     dishProductsView.hidden=!showProducts||showAffiliates;
     dishAffiliatesView.hidden=!showAffiliates;
@@ -928,7 +930,10 @@
       button.setAttribute('aria-selected',String(active));
     });
     if(showProducts){adminDialog.scrollTop=0;renderAdmin();}
-    if(showAffiliates){adminDialog.scrollTop=0;renderAffiliateAdmin();}
+    if(showAffiliates){
+      adminDialog.scrollTop=0;$('#affiliateSearch').value='';renderAffiliateAdmin();
+      void loadFromSheet().then(()=>renderAffiliateAdmin());
+    }
     updateAdminBackToTop();
   }
   dishAdminTabs.setAttribute('role','tablist');
@@ -973,7 +978,7 @@
     $('#adminList').innerHTML=matches.length?matches.map(dish=>`<div class="admin-row"><img class="admin-thumb" ${dishImageAttributes(dish.image)} alt=""><div class="admin-row-copy"><b>${esc(dish.name)}</b><small>${money(dish.price)} · ${esc(dish.category)}${dish.code?` · Código ${esc(dish.code)}`:''}${dish.outOfStock?' · Em falta':''}${dish.hidden?' · Oculto':''}</small></div><div class="admin-actions"><button data-stock="${esc(dish.id)}">${dish.outOfStock?'Marcar disponível':'Marcar em falta'}</button><button data-edit="${esc(dish.id)}">Editar</button><button class="delete" data-delete="${esc(dish.id)}">Excluir</button></div></div>`).join(''): `<div class="empty-state">${dishes.length?'Nenhum produto encontrado.':'Sua vitrine está vazia. Cadastre o primeiro produto acima.'}</div>`;
   }
   function renderAffiliateAdmin(){
-    const affiliates=dishes.filter(dish=>isAffiliateCategory(dish.category)).sort(compareDishNames);
+    const affiliates=dishes.filter(isAffiliateDish).map(dish=>({...dish,affiliateUrl:affiliateUrlOf(dish)})).sort(compareDishNames);
     const query=normalizeAdminSearch($('#affiliateSearch').value);
     const matches=affiliates.filter(dish=>normalizeAdminSearch(`${dish.name} ${dish.affiliateUrl||''} ${dish.code||''}`).includes(query));
     $('#affiliateSearchCount').textContent=`${matches.length} de ${affiliates.length} afiliados`;
@@ -982,7 +987,7 @@
   $('#affiliateSearch').addEventListener('input',renderAffiliateAdmin);
   $('#affiliateAdminList').addEventListener('click',async event=>{
     const copy=event.target.closest('[data-copy-affiliate]'),edit=event.target.closest('[data-edit-affiliate]');
-    if(copy){const dish=dishes.find(item=>item.id===copy.dataset.copyAffiliate);if(!dish?.affiliateUrl)return;try{await navigator.clipboard.writeText(dish.affiliateUrl);toast('Link copiado!');}catch(error){const field=document.createElement('textarea');field.value=dish.affiliateUrl;field.style.position='fixed';field.style.opacity='0';document.body.append(field);field.select();const copied=document.execCommand('copy');field.remove();toast(copied?'Link copiado!':'Não foi possível copiar o link.');}return;}
+    if(copy){const dish=dishes.find(item=>item.id===copy.dataset.copyAffiliate);const link=affiliateUrlOf(dish);if(!link)return;try{await navigator.clipboard.writeText(link);toast('Link copiado!');}catch(error){const field=document.createElement('textarea');field.value=link;field.style.position='fixed';field.style.opacity='0';document.body.append(field);field.select();const copied=document.execCommand('copy');field.remove();toast(copied?'Link copiado!':'Não foi possível copiar o link.');}return;}
     if(edit)openDishEditor(edit.dataset.editAffiliate);
   });
   $('#adminDishSearch').addEventListener('input',renderAdmin);
@@ -1131,11 +1136,20 @@
     $('#cancelEdit').hidden=true;
     updateAffiliateField();
   }
-  function isAffiliateCategory(value){return String(value||'').trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR')==='afiliado';}
+  function isAffiliateCategory(value){
+    const category=String(value||'').trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR');
+    return category==='afiliado'||category==='afiliados';
+  }
+  function affiliateUrlOf(dish){
+    return String(dish?.affiliateUrl||dish?.affiliateLink||dish?.linkAfiliado||dish?.urlAfiliado||dish?.affiliate_url||'').trim();
+  }
+  function isAffiliateDish(dish){
+    return isAffiliateCategory(dish.category)||/^AFI(?:[0-9 _-]|$)/i.test(String(dish.code||''))||Boolean(affiliateUrlOf(dish));
+  }
   function setSplitDateTime(prefix,value){const [date='',time='']=String(value||'').split('T');$(`#${prefix}Date`).value=date;$(`#${prefix}Time`).value=time.slice(0,5);}
   function getSplitDateTime(prefix){const date=$(`#${prefix}Date`).value;const time=$(`#${prefix}Time`).value;return date&&time?`${date}T${time}`:'';}
   function updateAffiliateField(){const category=$('#dishCategory').value;const existing=dishes.find(item=>item.id===$('#dishId').value);$('#dishCode').value=existing?.code||(category?generateDishCode(category):'');const active=isAffiliateCategory(category);$('#affiliateUrlField').hidden=!active;$('#dishAffiliateUrl').required=active;$('#dishAffiliateUrl').disabled=!active;const special=category==='Especial do dia';$('#dishIngredients').required=false;$('#dishSpecialSchedule').hidden=!special;['dishSpecialStartDate','dishSpecialStartTime','dishSpecialEndDate','dishSpecialEndTime'].forEach(id=>{if(document.getElementById(id)){$(`#${id}`).required=false;$(`#${id}`).disabled=!special;}});if(special){const schedule=existing?.specialSchedule||categorySchedules['Especial do dia']||{};setSplitDateTime('dishSpecialStart',schedule.start);setSplitDateTime('dishSpecialEnd',schedule.end);}else{setSplitDateTime('dishSpecialStart','');setSplitDateTime('dishSpecialEnd','');}}
-  function editDish(id){const dish=dishes.find(item=>item.id===id);if(!dish)return;selectedDishPhotos=[];removedDishPhotoIndexes=new Set();$('#dishGalleryInput').value='';$('#dishCameraInput').value='';if(![...$('#dishCategory').options].some(option=>option.value===dish.category))$('#dishCategory').add(new Option(dish.category,dish.category));$('#dishId').value=id;$('#dishName').value=dish.name;$('#dishPrice').value=dish.price;$('#dishCategory').value=dish.category;$('#dishFeatured').checked=Boolean(dish.featured);$('#dishHidden').checked=Boolean(dish.hidden);$('#dishAffiliateUrl').value=dish.affiliateUrl||'';updateAffiliateField();$('#dishDescription').value=dish.description||'';$('#dishIngredients').value=dish.ingredients;renderDishPhotoPreview();$('#saveDish').innerHTML='Salvar alterações <span>✓</span>';$('#cancelEdit').hidden=false;}
+  function editDish(id){const dish=dishes.find(item=>item.id===id);if(!dish)return;selectedDishPhotos=[];removedDishPhotoIndexes=new Set();$('#dishGalleryInput').value='';$('#dishCameraInput').value='';if(![...$('#dishCategory').options].some(option=>option.value===dish.category))$('#dishCategory').add(new Option(dish.category,dish.category));$('#dishId').value=id;$('#dishName').value=dish.name;$('#dishPrice').value=dish.price;$('#dishCategory').value=dish.category;$('#dishFeatured').checked=Boolean(dish.featured);$('#dishHidden').checked=Boolean(dish.hidden);$('#dishAffiliateUrl').value=affiliateUrlOf(dish);updateAffiliateField();$('#dishDescription').value=dish.description||'';$('#dishIngredients').value=dish.ingredients;renderDishPhotoPreview();$('#saveDish').innerHTML='Salvar alterações <span>✓</span>';$('#cancelEdit').hidden=false;}
   function renderDishPhotoPreview(){const holder=$('#dishPhotoPreview');holder.replaceChildren();const existing=dishes.find(dish=>dish.id===$('#dishId').value);const current=existing?dishImages(existing):[];const photos=[...current.map((src,index)=>({src,kind:'existing',index})),...selectedDishPhotos.map((file,index)=>({src:URL.createObjectURL(file),kind:'new',index}))];if(!photos.length)return;const title=document.createElement('small');title.textContent=`${photos.length} de 5 fotos`;holder.append(title);for(const photo of photos){if(photo.kind==='existing'&&removedDishPhotoIndexes.has(photo.index))continue;const item=document.createElement('span');item.className='dish-photo-item';const img=document.createElement('img');if(photo.kind==='new'){img.onload=img.onerror=()=>URL.revokeObjectURL(photo.src);}setDishImage(img,photo.src);img.alt='Prévia da foto do produto';const remove=document.createElement('button');remove.type='button';remove.className='dish-photo-remove';remove.dataset.removePhoto=photo.kind;remove.dataset.photoIndex=photo.index;remove.setAttribute('aria-label','Remover esta foto');remove.title='Remover esta foto';remove.textContent='×';item.append(img,remove);holder.append(item);}}
   $('#dishPhotoPreview').addEventListener('click',event=>{const button=event.target.closest('[data-remove-photo]');if(!button)return;const index=Number(button.dataset.photoIndex);if(button.dataset.removePhoto==='existing')removedDishPhotoIndexes.add(index);else selectedDishPhotos.splice(index,1);renderDishPhotoPreview();});
   function addDishPhotoFiles(input){const files=[...input.files];input.value='';if(!files.length)return;const existing=dishes.find(dish=>dish.id===$('#dishId').value);const current=existing?dishImages(existing):[];const remaining=current.filter((_,index)=>!removedDishPhotoIndexes.has(index)).length;if(files.length+selectedDishPhotos.length+remaining>5){toast(`Este produto aceita até 5 fotos. Você ainda pode adicionar ${Math.max(0,5-remaining-selectedDishPhotos.length)} foto(s).`);return;}selectedDishPhotos.push(...files);renderDishPhotoPreview();}
@@ -1868,7 +1882,7 @@
   $('#visualForm').addEventListener('submit',async event=>{event.preventDefault();try{visualSettings={...visualSettings,page:$('#visualPageColor').value,heroText:$('#visualHeroText').value,sectionText:$('#visualSectionText').value,productText:$('#visualProductText').value,footerText:$('#visualFooterText').value,footerContactTextColor:$('#visualFooterContactTextColor').value,footerShadowColor:$('#visualFooterShadowColor').value,footerContactFont:$('#visualFooterContactFont').value,button:$('#visualButtonColor').value,priceBadgeBackground:$('#visualPriceBadgeBackground')?.value||visualSettings.priceBadgeBackground||'#244637',priceBadgeText:$('#visualPriceBadgeText')?.value||visualSettings.priceBadgeText||'#ffffff',opacity:Number($('#visualBackgroundOpacity').value)};localStorage.setItem('assisVisualSettings',JSON.stringify(visualSettings));business={...business,visualSettings:{...visualSettings}};applyVisualSettings();render();fillVisualForm();await syncToSheet({action:'saveBusiness',business});closeOwnerPanelAfterSave();}catch(error){console.error('Não foi possível salvar a aparência:',error);toast('Não foi possível salvar.');}});
   $('#removeVisualBackground').addEventListener('click',()=>{visualSettings.backgroundImage='';applyVisualSettings();localStorage.setItem('assisVisualSettings',JSON.stringify(visualSettings));fillVisualForm();persistVisualSettings(true);toast('Imagem de fundo removida.');});
   $('#resetVisual').addEventListener('click',()=>{visualSettings={...visualDefaults,backgroundImage:business.heroImage||''};applyVisualSettings();applyFooterSloganSetting();localStorage.setItem('assisVisualSettings',JSON.stringify(visualSettings));fillVisualForm();persistVisualSettings(true);toast('Aparência original restaurada.');});
-  document.querySelectorAll('.tab').forEach(button=>button.addEventListener('click',()=>{if(button.dataset.tab==='config'){pendingConfigAccess=true;$('#loginError').textContent='';$('#ownerPassword').value='';$('#loginDialog').showModal();setTimeout(()=>$('#ownerPassword').focus(),50);return;}document.querySelectorAll('.tab').forEach(tab=>tab.classList.toggle('active',tab===button));document.querySelectorAll('.admin-panel').forEach(panel=>panel.hidden=panel.id!==`panel-${button.dataset.tab}`);if(button.dataset.tab==='visual')fillVisualForm();if(button.dataset.tab==='identity'){ $('#editBusinessName').value=business.name;$('#editTagline').value=business.tagline;$('#editAddress').value=business.address||'';$('#editMapsUrl').value=business.mapsUrl||'';$('#editWhatsapp').value=business.whatsapp||'';$('#editDeliveryImageEnabled').checked=business.deliveryImageEnabled===true;deliveryImageDraft='';$('#editDeliveryImage').value='';$('#editDeliveryImagePreview').src=business.deliveryImage||'entrega.png';$('#editDeliveryFee').value=business.deliveryFee??0;$('#editHeroImage').value='';$('#heroPositionX').value=business.heroPositionX??50;$('#heroPosition').value=business.heroPosition??50;$('#heroZoom').value=business.heroZoom??100;$('#heroPositionValue').textContent=`Horizontal ${$('#heroPositionX').value}% · vertical ${$('#heroPosition').value}% · zoom ${$('#heroZoom').value}%`;updateHeroEditPreview();}if(button.dataset.tab==='hours'){renderWeeklyHours();renderSpecialHours();}}));
+  document.querySelectorAll('.tab').forEach(button=>button.addEventListener('click',()=>{if(button.dataset.tab==='config'){pendingConfigAccess=true;$('#loginError').textContent='';$('#ownerPassword').value='';$('#loginDialog').showModal();setTimeout(()=>$('#ownerPassword').focus(),50);return;}document.querySelectorAll('.tab').forEach(tab=>tab.classList.toggle('active',tab===button));document.querySelectorAll('.admin-panel').forEach(panel=>{if(panel.id!=='panel-affiliates')panel.hidden=panel.id!==`panel-${button.dataset.tab}`;});if(button.dataset.tab==='visual')fillVisualForm();if(button.dataset.tab==='identity'){ $('#editBusinessName').value=business.name;$('#editTagline').value=business.tagline;$('#editAddress').value=business.address||'';$('#editMapsUrl').value=business.mapsUrl||'';$('#editWhatsapp').value=business.whatsapp||'';$('#editDeliveryImageEnabled').checked=business.deliveryImageEnabled===true;deliveryImageDraft='';$('#editDeliveryImage').value='';$('#editDeliveryImagePreview').src=business.deliveryImage||'entrega.png';$('#editDeliveryFee').value=business.deliveryFee??0;$('#editHeroImage').value='';$('#heroPositionX').value=business.heroPositionX??50;$('#heroPosition').value=business.heroPosition??50;$('#heroZoom').value=business.heroZoom??100;$('#heroPositionValue').textContent=`Horizontal ${$('#heroPositionX').value}% · vertical ${$('#heroPosition').value}% · zoom ${$('#heroZoom').value}%`;updateHeroEditPreview();}if(button.dataset.tab==='hours'){renderWeeklyHours();renderSpecialHours();}}));
   $('#ogImagePreview')?.addEventListener('error', () => {
     $('#ogPreviewEmpty').hidden = false;
     $('#ogPreviewEmpty').textContent = 'Não foi possível carregar esta imagem. Confira o endereço público.';
