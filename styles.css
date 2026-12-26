@@ -113,7 +113,7 @@ footer .maps-link:hover{background:#f1f3e9}
 .food-dialog-title{padding:22px 56px 20px}
 .food-dialog-title h2{margin:0;text-align:center}
 .food-dialog .detail-gallery{margin-bottom:16px}
-.back-to-top{position:fixed;z-index:4;left:max(14px,calc((100vw - 540px)/2 + 14px));bottom:calc(82px + env(safe-area-inset-bottom));display:grid;place-items:center;width:46px;height:46px;border:2px solid var(--lime);border-radius:50%;background:var(--visual-button,var(--green));color:#fff;font:700 24px/1 var(--sans);box-shadow:0 4px 16px #17221e50;cursor:pointer;transition:transform .2s,filter .2s}.back-to-top:hover{transform:translateY(-3px);filter:brightness(1.12)}
+.back-to-top{position:fixed;z-index:4;right:max(14px,calc((100vw - 540px)/2 + 14px));bottom:calc(82px + env(safe-area-inset-bottom));display:grid;place-items:center;width:46px;height:46px;border:2px solid var(--lime);border-radius:50%;background:var(--visual-button,var(--green));color:#fff;font:700 24px/1 var(--sans);box-shadow:0 4px 16px #17221e50;cursor:pointer;transition:transform .2s,filter .2s}.back-to-top:hover{transform:translateY(-3px);filter:brightness(1.12)}
 .primary-button.closed-hours,.primary-button.closed-hours:hover{background:#b83b3b;color:#fff;cursor:not-allowed;opacity:1}
 .closed-countdown{font-variant-numeric:tabular-nums;white-space:nowrap}
 .detail-image{height:clamp(180px,42vw,300px);max-height:min(52dvh,420px);object-fit:fill;object-position:center}

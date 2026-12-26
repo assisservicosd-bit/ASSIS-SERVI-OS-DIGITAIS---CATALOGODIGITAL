@@ -663,6 +663,12 @@ function doPost(e) {
       CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify({ status: 'ok' }), 21600);
     }
 
+    if (payload.action === 'saveDeliveryImage' && catalogRevision) {
+      const storedImage = storeCatalogImages([{ image: payload.image }])[0].image;
+      if (!/^drive:[A-Za-z0-9_-]+(?::[A-Za-z0-9_-]+)?$/.test(storedImage)) throw new Error('Nao foi possivel salvar a imagem no Google Drive.');
+      CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify({ status: 'ok', image: storedImage }), 21600);
+    }
+
     if (payload.action === 'saveOwnerInformation' && catalogRevision) {
       const information = payload.information || {};
       const sheet = getOrCreateSheet(ss, 'Informacoes do proprietario');

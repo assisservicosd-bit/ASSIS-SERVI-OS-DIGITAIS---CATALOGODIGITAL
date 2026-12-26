@@ -83,10 +83,15 @@
   async function initializeCatalog(){
     try{
       const stored=await readCatalog();
+      const hadSavedCatalog=Array.isArray(stored)||localStorage.getItem('saborNordesteDishes')!==null;
       if(Array.isArray(stored))dishes=stored;
       else if(localStorage.getItem('saborNordesteDishes')!==null)await writeCatalog(dishes);
       if(Array.isArray(stored)||localStorage.getItem('saborNordesteDishes')!==null){
         localStorage.removeItem('saborNordesteDishes');
+      }
+      if(ensureDishCodes()){
+        await writeCatalog(dishes);
+        if(hadSavedCatalog)await save();
       }
     }catch(error){console.error('Não foi possível abrir o catálogo local:',error);}
   }
@@ -269,6 +274,23 @@
     }
     return true;
   }
+  async function uploadDeliveryImageToDrive(image){
+    const check=await fetch(API_URL,{cache:'no-store'});
+    if(!check.ok)throw new Error('Apps Script indisponível.');
+    const capability=await check.json();
+    if(capability.imageStorage!=='drive-v1'||capability.driveAccounts!=='v1')throw new Error('Publique a versão atualizada do script.txt para salvar imagens no Drive.');
+    const operation=Date.now()+'_'+Math.random().toString(36).slice(2);
+    await fetch(API_URL,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'saveDeliveryImage',revision:operation,image})});
+    for(let attempt=0;attempt<60;attempt++){
+      const response=await fetch(catalogEndpoint('catalogStatus',{revision:operation}),{cache:'no-store'});
+      if(!response.ok)throw new Error('Falha ao confirmar o envio da imagem ao Drive.');
+      const status=await response.json();
+      if(status.status==='ok'&&typeof status.image==='string'&&status.image.startsWith('drive:'))return status.image;
+      if(status.status==='error'||status.status==='invalid')throw new Error(status.message||'Falha ao salvar a imagem no Google Drive.');
+      await new Promise(resolve=>setTimeout(resolve,1500));
+    }
+    throw new Error('O Google Drive não confirmou o salvamento da imagem.');
+  }
   function queueCatalogSync(snapshot,revision){
     catalogSyncBusy++;
     const task=dishSyncQueue.then(()=>{lastCatalogSyncError='';return syncCatalogToDrive(snapshot,revision);});
@@ -343,7 +365,7 @@
         location.reload();return;
       }
       if (data.initialized === false && !catalogPending) { dishes = []; await writeCatalog(dishes); changed = true; }
-      else if (!catalogPending && dishRevision===startingDishRevision && Array.isArray(data.dishes)) { dishes = data.dishes; await writeCatalog(dishes); changed = true; }
+      else if (!catalogPending && dishRevision===startingDishRevision && Array.isArray(data.dishes)) { dishes = data.dishes; const assignedCodes=ensureDishCodes(); await writeCatalog(dishes); if(assignedCodes){dishRevision++;markCatalogPending(true);queueCatalogSync(structuredClone(dishes),dishRevision);} changed = true; }
       if (catalogPending && !remoteResetAt && data.imageStorage==='drive-v1') queueCatalogSync(structuredClone(dishes),dishRevision);
       if (!hasPendingSheetWrite('saveBusiness') && data.initialized !== false && data.business && typeof data.business === 'object' && !Array.isArray(data.business)) { const {resetAt,...remoteBusiness}=data.business; business = { ...business, ...remoteBusiness, resetAt:resetAt||0 }; if(Array.isArray(business.categories)){customCategories=business.categories;localStorage.setItem('saborNordesteCategoriesV2',JSON.stringify(customCategories));} if(business.categorySchedules&&typeof business.categorySchedules==='object'){categorySchedules=business.categorySchedules;localStorage.setItem('saborNordesteCategorySchedules',JSON.stringify(categorySchedules));}  if(resetAt&&!business.heroImage&&!business.visualSettings?.backgroundImage){visualSettings={...visualSettings,backgroundImage:""};localStorage.setItem("assisVisualSettings",JSON.stringify(visualSettings));} localStorage.setItem('saborNordesteBusiness', JSON.stringify(business)); if (business.visualSettings && typeof business.visualSettings === 'object') { visualSettings = { ...visualSettings, ...business.visualSettings }; localStorage.setItem('assisVisualSettings', JSON.stringify(visualSettings)); } if (typeof business.installAppName === 'string' && business.installAppName.trim()) { installAppName = business.installAppName.trim(); localStorage.setItem('assisInstallAppName', JSON.stringify(installAppName)); applyInstallAppName(); } changed = true; }
       if (changed) { customCategories.forEach(name=>{if(![...$('#dishCategory').options].some(option=>option.value===name))$('#dishCategory').add(new Option(name,name));}); renderCategoryManager(); updateCategoryScheduleFields(); render(); renderSocialLinks(); applyVisualSettings(); applyFooterSloganSetting(); applyOgPreview(); }
@@ -516,6 +538,8 @@
     const formattedPhone=phoneDigits.length===11?`(${phoneDigits.slice(0,2)}) ${phoneDigits.slice(2,7)}-${phoneDigits.slice(7)}`:phoneDigits.length===10?`(${phoneDigits.slice(0,2)}) ${phoneDigits.slice(2,6)}-${phoneDigits.slice(6)}`:'';
     footerPhone.textContent=formattedPhone;
     footerPhone.hidden=!formattedPhone||visualSettings.footerPhoneEnabled===false;
+    const deliveryImage=$('#deliveryImage');
+    if(deliveryImage){const deliverySource=business.deliveryImage||'entrega.png';if(deliverySource.startsWith('drive:'))setDishImage(deliveryImage,deliverySource);else deliveryImage.src=deliverySource;deliveryImage.hidden=business.deliveryImageEnabled!==true||!formattedPhone||visualSettings.footerPhoneEnabled===false;}
     renderBusinessHours();
     const now=Date.now();
     // Mostra categorias com itens cadastrados. O Especial do dia precisa
@@ -529,16 +553,22 @@
     $('#categories').innerHTML=categories.map(item=>`<button class="category-chip ${item===category?'active':''}" data-category="${esc(item)}">${esc(item)}</button>`).join('');
     const query=searchTerm.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR');
     const filtered=dishes.filter(dish=>!dish.hidden&&isDishAvailable(dish,now)&&visibleCategories.some(name=>normalizeCategory(name)===normalizeCategory(dish.category))&&(category==='Todos'||normalizeCategory(dish.category)===normalizeCategory(category))&&(!query||[dish.name,dish.category,dish.description,dish.ingredients].some(value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR').includes(query)))).sort((a,b)=>Number(isSpecialCategory(b.category))-Number(isSpecialCategory(a.category))||compareDishNames(a,b));
-    const featuredDish=dishes.find(dish=>!dish.hidden&&dish.featured&&isDishAvailable(dish,now));
-    const latestSpecial=dishes.filter(dish=>!dish.hidden&&isSpecialCategory(dish.category)&&isDishAvailable(dish,now)).sort((a,b)=>dishCreatedAt(b)-dishCreatedAt(a))[0];
-    const specialFeature=$('#specialFeature');
-    const bannerDish=featuredDish||latestSpecial;
-    specialFeature.hidden=!bannerDish;
-    specialFeature.setAttribute('aria-label',bannerDish?`Ver ${featuredDish?'produto principal':'Especial do dia'}: ${bannerDish.name}`:'Produto em destaque');
-    const bannerImages=bannerDish?dishImages(bannerDish):[];
-    const bannerSignature=bannerDish?`${bannerDish.id}|${bannerImages.join('|')}`:'';
-    if(bannerSignature!==featuredSlideSignature){clearInterval(featuredSlideTimer);featuredSlideIndex=0;featuredSlideSignature=bannerSignature;if(bannerImages.length>1){featuredSlideTimer=setInterval(()=>{if(!specialFeature.isConnected||specialFeature.hidden)return;featuredSlideIndex=(featuredSlideIndex+1)%bannerImages.length;const photo=specialFeature.querySelector('.special-feature-photo');if(photo)setDishImage(photo,bannerImages[featuredSlideIndex]);},3500);}}
-    if(bannerDish){specialFeature.innerHTML=`<span class="special-feature-copy">${featuredDish?'':'<small>ESPECIAL DO DIA · MAIS RECENTE</small>'}<strong>${esc(bannerDish.name)}</strong><b>${money(bannerDish.price)}</b></span><img class="special-feature-photo" ${dishImageAttributes(bannerImages[featuredSlideIndex]||bannerImages[0]||bannerDish.image)} alt="Foto de ${esc(bannerDish.name)}">`;specialFeature.dataset.food=bannerDish.id;}
+    const bannerItems=dishes.filter(dish=>!dish.hidden&&dish.featured&&isDishAvailable(dish,now)).sort(compareDishNames);
+    const bannerRow=$('#specialFeatureRow');
+    bannerRow.hidden=!bannerItems.length;
+    const banner=$('#specialFeature');
+    const bannerSlides=bannerItems.flatMap(dish=>dishImages(dish).map(image=>({dish,image})));
+    const bannerSignature=bannerSlides.map(({dish,image})=>`${dish.id}|${image}|${dish.name}|${dish.price}`).join('::');
+    if(bannerSignature!==featuredSlideSignature){clearInterval(featuredSlideTimer);featuredSlideSignature=bannerSignature;featuredSlideIndex=0;if(bannerSlides.length>1)featuredSlideTimer=setInterval(()=>{featuredSlideIndex=(featuredSlideIndex+1)%bannerSlides.length;renderFeaturedBanner();},3500);}
+    function renderFeaturedBanner(){
+      const slide=bannerSlides[featuredSlideIndex%bannerSlides.length];
+      if(!slide)return;
+      const {dish:bannerDish,image}=slide;
+      banner.innerHTML=`<span class="special-feature-copy"><strong>${esc(bannerDish.name)}</strong><b>${money(bannerDish.price)}</b></span><img class="special-feature-photo" ${dishImageAttributes(image)} alt="Foto de ${esc(bannerDish.name)}">`;
+      banner.dataset.food=bannerDish.id;
+      banner.setAttribute('aria-label',`Ver produto em destaque: ${bannerDish.name}`);
+    }
+    if(bannerItems.length)renderFeaturedBanner();
     clearInterval(dishSlideTimer);
     $('#foodGrid').innerHTML=filtered.length?filtered.map(dish=>{
       return `<article class="food-card ${dish.outOfStock?'out-of-stock':''}" tabindex="0" role="button" data-food="${esc(dish.id)}" aria-label="${dish.outOfStock?'Em falta. ':''}Ver ${esc(dish.name)}">
@@ -814,8 +844,8 @@
     if(!order.hidden){
       const number=phone.startsWith('55')?phone:`55${phone}`;
       const message=service
-        ? `Olá! Tenho interesse no serviço ${dish.name}. Pode me passar mais informações?`
-        : `Olá! Tenho interesse em ${dish.name} — ${money(dish.price)}. Pode me passar mais informações?`;
+        ? `Olá! Tenho interesse no serviço ${dish.name} (Código: ${dish.code}). Pode me passar mais informações?`
+        : `Olá! Tenho interesse em ${dish.name} (Código: ${dish.code}) — ${money(dish.price)}. Pode me passar mais informações?`;
       order.href=`https://wa.me/${number}?text=${encodeURIComponent(message)}`;
       order.className='primary-button whatsapp-button';
       order.textContent=service?'Perguntar sobre o serviço ↗':'Perguntar pelo WhatsApp ↗';
@@ -833,7 +863,7 @@
     const selected=dishes.find(item=>item.id===selectedDishId);if(selected&&!isDishAvailable(selected)){event.preventDefault();event.stopImmediatePropagation();$('#foodDialog').close();render();toast('Este Especial do dia está fora do período programado.');return;}
     if(order.target!=='_blank'){
       const preference=$('#productPreference').value.trim();
-      if(preference){const number=String(business.whatsapp||'').replace(/\D/g,'');const normalized=number.startsWith('55')?number:`55${number}`;const message=selected&&isServiceCategory(selected.category)?`Olá! Tenho interesse no serviço ${selected.name}. Pode me passar mais informações?\nPreferência: ${preference}`:`Olá! Tenho interesse em ${selected?.name||'este produto'} — ${selected?money(selected.price):''}. Pode me passar mais informações?\nPreferência: ${preference}`;order.href=`https://wa.me/${normalized}?text=${encodeURIComponent(message)}`;}
+      if(preference){const number=String(business.whatsapp||'').replace(/\D/g,'');const normalized=number.startsWith('55')?number:`55${number}`;const message=selected&&isServiceCategory(selected.category)?`Olá! Tenho interesse no serviço ${selected.name} (Código: ${selected.code}). Pode me passar mais informações?\nPreferência: ${preference}`:`Olá! Tenho interesse no item ${selected?.code} - ${selected?.name||'este produto'} — ${selected?money(selected.price):''}. Pode me passar mais informações?\nPreferência: ${preference}`;order.href=`https://wa.me/${normalized}?text=${encodeURIComponent(message)}`;}
     }
     if(order.target==='_blank')return;
     event.preventDefault();
@@ -844,39 +874,96 @@
   const dishPanel=$('#panel-dishes');
   const dishAdminTabs=document.createElement('div');
   dishAdminTabs.className='dish-admin-tabs';
-  dishAdminTabs.innerHTML='<button type="button" class="active" data-dish-view="form">Cadastrar produto</button><button type="button" data-dish-view="products">Produtos cadastrados</button>';
+  dishAdminTabs.innerHTML='<button type="button" class="active" data-dish-view="form">Cadastrar produto</button><button type="button" data-dish-view="products">Produtos cadastrados</button><button type="button" data-dish-view="affiliates">Afiliados</button>';
   const dishFormView=document.createElement('div');
   dishFormView.className='dish-admin-view';
   const dishProductsView=document.createElement('div');
   dishProductsView.className='dish-admin-view';
   dishProductsView.hidden=true;
+  const dishAffiliatesView=document.createElement('div');
+  dishAffiliatesView.className='dish-admin-view';
+  dishAffiliatesView.hidden=true;
+  const affiliatePanel=$('#panel-affiliates');
+  affiliatePanel.hidden=false;
+  dishAffiliatesView.append(affiliatePanel);
   dishFormView.append($('#dishForm'));
   dishProductsView.append($('#adminList'));
-  dishPanel.replaceChildren(dishAdminTabs,dishFormView,dishProductsView);
+  dishPanel.replaceChildren(dishAdminTabs,dishFormView,dishProductsView,dishAffiliatesView);
+  let catalogListUnlocked=false,affiliateListUnlocked=false;
   function setDishAdminView(view){
     const showProducts=view==='products';
-    dishFormView.hidden=showProducts;
-    dishProductsView.hidden=!showProducts;
+    const showAffiliates=view==='affiliates';
+    catalogListUnlocked=false;affiliateListUnlocked=false;
+    dishFormView.hidden=showProducts||showAffiliates;
+    dishProductsView.hidden=!showProducts||showAffiliates;
+    dishAffiliatesView.hidden=!showAffiliates;
     dishAdminTabs.querySelectorAll('[data-dish-view]').forEach(button=>{
       const active=button.dataset.dishView===view;
       button.classList.toggle('active',active);
       button.setAttribute('aria-selected',String(active));
     });
     if(showProducts){adminDialog.scrollTop=0;renderAdmin();}
+    if(showAffiliates){adminDialog.scrollTop=0;renderAffiliateAdmin();}
     updateAdminBackToTop();
   }
   dishAdminTabs.setAttribute('role','tablist');
   dishAdminTabs.querySelectorAll('[data-dish-view]').forEach(button=>{button.setAttribute('role','tab');button.setAttribute('aria-selected',String(button.dataset.dishView==='form'));button.addEventListener('click',()=>setDishAdminView(button.dataset.dishView));});
   adminSearchBox.className='admin-search-box';
-  adminSearchBox.innerHTML='<h3>Produtos cadastrados</h3><label for="adminDishSearch">Buscar produto</label><div class="admin-voice-field"><input id="adminDishSearch" type="search" placeholder="Nome ou categoria" autocomplete="off"><button id="adminVoiceSearch" class="admin-voice-button" type="button" aria-label="Buscar produto por voz" title="Buscar por voz"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8"></path></svg></button></div><small id="adminSearchCount" aria-live="polite"></small><small id="adminVoiceStatus" aria-live="polite" hidden></small>';
+  adminSearchBox.innerHTML='<div class="admin-list-heading"><h3>Produtos cadastrados</h3><button id="toggleCatalogUnlock" class="list-unlock-button" type="button" aria-pressed="false">Desproteger alterações</button></div><label for="adminDishSearch">Buscar produto</label><div class="admin-voice-field"><input id="adminDishSearch" type="search" placeholder="Nome, categoria ou código" autocomplete="off"><button id="adminVoiceSearch" class="admin-voice-button" type="button" aria-label="Buscar produto por voz" title="Buscar por voz"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8"></path></svg></button></div><small id="adminSearchCount" aria-live="polite"></small><small id="adminVoiceStatus" aria-live="polite" hidden></small>';
   $('#adminList').before(adminSearchBox);
   const normalizeAdminSearch=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR').trim();
+  function productCodePrefix(category){
+    const value=String(category||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR').trim();
+    if(value==='produtos'||value==='produto')return 'PRD';
+    if(value==='servicos'||value==='servico')return 'SRV';
+    if(value==='afiliado')return 'AFI';
+    if(value==='especial do dia')return 'ESP';
+    return 'CAT';
+  }
+  function generateDishCode(category,items=dishes){
+    const prefix=productCodePrefix(category);
+    const existingCodes=new Set(items.map(dish=>String(dish.code||'').trim().toLocaleUpperCase('pt-BR')).filter(Boolean));
+    let number=items.reduce((max,dish)=>{const match=String(dish.code||'').match(new RegExp(`^${prefix}-(\\d+)$`,'i'));return match?Math.max(max,Number(match[1])):max;},0)+1;
+    let code=`${prefix}-${String(number).padStart(4,'0')}`;
+    while(existingCodes.has(code)){number++;code=`${prefix}-${String(number).padStart(4,'0')}`;}
+    return code;
+  }
+  function ensureDishCodes(){
+    let changed=false;
+    const usedCodes=new Set();
+    dishes=dishes.map(dish=>{
+      const existingCode=String(dish.code||'').trim(),normalizedCode=existingCode.toLocaleUpperCase('pt-BR');
+      if(existingCode&&!usedCodes.has(normalizedCode)){usedCodes.add(normalizedCode);return dish;}
+      const baseCode=generateDishCode(dish.category,dishes.filter(item=>item!==dish));
+      let uniqueCode=baseCode,sequence=2;
+      while(usedCodes.has(uniqueCode.toLocaleUpperCase('pt-BR')))uniqueCode=`${baseCode}-${sequence++}`;
+      usedCodes.add(uniqueCode.toLocaleUpperCase('pt-BR'));changed=true;return {...dish,code:uniqueCode};
+    });
+    return changed;
+  }
   function renderAdmin(){
     const query=normalizeAdminSearch($('#adminDishSearch').value);
-    const matches=dishes.filter(dish=>normalizeAdminSearch(`${dish.name} ${dish.category}`).includes(query)).sort(compareDishNames);
+    const matches=dishes.filter(dish=>normalizeAdminSearch(`${dish.name} ${dish.category} ${dish.code||''}`).includes(query)).sort(compareDishNames);
     $('#adminSearchCount').textContent=`${matches.length} de ${dishes.length} produtos`;
-    $('#adminList').innerHTML=matches.length?matches.map(dish=>`<div class="admin-row"><img class="admin-thumb" ${dishImageAttributes(dish.image)} alt=""><div class="admin-row-copy"><b>${esc(dish.name)}</b><small>${money(dish.price)} · ${esc(dish.category)}${dish.outOfStock?' · Em falta':''}${dish.hidden?' · Oculto':''}</small></div><div class="admin-actions"><button data-stock="${esc(dish.id)}">${dish.outOfStock?'Marcar disponível':'Marcar em falta'}</button><button data-edit="${esc(dish.id)}">Editar</button><button class="delete" data-delete="${esc(dish.id)}">Excluir</button></div></div>`).join(''): `<div class="empty-state">${dishes.length?'Nenhum produto encontrado.':'Sua vitrine está vazia. Cadastre o primeiro produto acima.'}</div>`;
+    $('#toggleCatalogUnlock').textContent=catalogListUnlocked?'Bloquear alterações':'Desproteger alterações';$('#toggleCatalogUnlock').setAttribute('aria-pressed',String(catalogListUnlocked));
+    $('#adminList').innerHTML=matches.length?matches.map(dish=>`<div class="admin-row"><img class="admin-thumb" ${dishImageAttributes(dish.image)} alt=""><div class="admin-row-copy"><b>${esc(dish.name)}</b><small>${money(dish.price)} · ${esc(dish.category)}${dish.code?` · Código ${esc(dish.code)}`:''}${dish.outOfStock?' · Em falta':''}${dish.hidden?' · Oculto':''}</small></div><div class="admin-actions"><button data-stock="${esc(dish.id)}" ${catalogListUnlocked?'':'disabled'}>${dish.outOfStock?'Marcar disponível':'Marcar em falta'}</button><button data-edit="${esc(dish.id)}" ${catalogListUnlocked?'':'disabled'}>Editar</button><button class="delete" data-delete="${esc(dish.id)}" ${catalogListUnlocked?'':'disabled'}>Excluir</button></div></div>`).join(''): `<div class="empty-state">${dishes.length?'Nenhum produto encontrado.':'Sua vitrine está vazia. Cadastre o primeiro produto acima.'}</div>`;
   }
+  function renderAffiliateAdmin(){
+    const affiliates=dishes.filter(dish=>isAffiliateCategory(dish.category)).sort(compareDishNames);
+    const query=normalizeAdminSearch($('#affiliateSearch').value);
+    const matches=affiliates.filter(dish=>normalizeAdminSearch(`${dish.name} ${dish.affiliateUrl||''} ${dish.code||''}`).includes(query));
+    $('#affiliateSearchCount').textContent=`${matches.length} de ${affiliates.length} afiliados`;
+    $('#toggleAffiliateUnlock').textContent=affiliateListUnlocked?'Bloquear alterações':'Desproteger alterações';$('#toggleAffiliateUnlock').setAttribute('aria-pressed',String(affiliateListUnlocked));
+    $('#affiliateAdminList').innerHTML=matches.length?matches.map(dish=>`<div class="admin-row affiliate-admin-row"><img class="admin-thumb" ${dishImageAttributes(dish.image)} alt=""><div class="admin-row-copy"><b>${esc(dish.name)}</b><small>${money(dish.price)} · Código ${esc(dish.code||'')}${dish.hidden?' · Oculto':''}</small><a class="affiliate-link-preview" href="${esc(dish.affiliateUrl||'#')}" target="_blank" rel="noopener">${esc(dish.affiliateUrl||'Link não informado')}</a></div><div class="admin-actions"><button type="button" data-copy-affiliate="${esc(dish.id)}" ${dish.affiliateUrl?'':'disabled'}>Copiar link</button><button type="button" data-edit-affiliate="${esc(dish.id)}" ${affiliateListUnlocked?'':'disabled'}>Editar</button></div></div>`).join(''):`<div class="empty-state">${affiliates.length?'Nenhum afiliado encontrado.':'Nenhum afiliado cadastrado. Cadastre um produto e escolha a categoria Afiliado para ele aparecer aqui.'}</div>`;
+  }
+  $('#toggleCatalogUnlock').addEventListener('click',()=>{catalogListUnlocked=!catalogListUnlocked;renderAdmin();});
+  $('#toggleAffiliateUnlock').addEventListener('click',()=>{affiliateListUnlocked=!affiliateListUnlocked;renderAffiliateAdmin();});
+  $('#affiliateSearch').addEventListener('input',renderAffiliateAdmin);
+  $('#affiliateAdminList').addEventListener('click',async event=>{
+    const copy=event.target.closest('[data-copy-affiliate]'),edit=event.target.closest('[data-edit-affiliate]');
+    if(copy){const dish=dishes.find(item=>item.id===copy.dataset.copyAffiliate);if(!dish?.affiliateUrl)return;try{await navigator.clipboard.writeText(dish.affiliateUrl);toast('Link copiado!');}catch(error){const field=document.createElement('textarea');field.value=dish.affiliateUrl;field.style.position='fixed';field.style.opacity='0';document.body.append(field);field.select();const copied=document.execCommand('copy');field.remove();toast(copied?'Link copiado!':'Não foi possível copiar o link.');}return;}
+    if(edit&&affiliateListUnlocked)openDishEditor(edit.dataset.editAffiliate);
+  });
   $('#adminDishSearch').addEventListener('input',renderAdmin);
   const adminVoiceButton=$('#adminVoiceSearch');
   const adminVoiceStatus=$('#adminVoiceStatus');
@@ -1008,7 +1095,7 @@
   enhanceAdminVoiceFields();
   function resetDishForm(){
     $('#dishForm').reset();$('#dishHidden').checked=false;
-    for(const id of ['dishId','dishName','dishPrice','dishAffiliateUrl','dishDescription','dishIngredients','dishGalleryInput','dishCameraInput']){
+    for(const id of ['dishId','dishCode','dishName','dishPrice','dishAffiliateUrl','dishDescription','dishIngredients','dishGalleryInput','dishCameraInput']){
       document.getElementById(id).value='';
     }
     const categorySelect=$('#dishCategory');
@@ -1023,7 +1110,7 @@
   function isAffiliateCategory(value){return String(value||'').trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR')==='afiliado';}
   function setSplitDateTime(prefix,value){const [date='',time='']=String(value||'').split('T');$(`#${prefix}Date`).value=date;$(`#${prefix}Time`).value=time.slice(0,5);}
   function getSplitDateTime(prefix){const date=$(`#${prefix}Date`).value;const time=$(`#${prefix}Time`).value;return date&&time?`${date}T${time}`:'';}
-  function updateAffiliateField(){const active=isAffiliateCategory($('#dishCategory').value);$('#affiliateUrlField').hidden=!active;$('#dishAffiliateUrl').required=active;$('#dishAffiliateUrl').disabled=!active;const special=$('#dishCategory').value==='Especial do dia';$('#dishIngredients').required=false;$('#dishSpecialSchedule').hidden=!special;['dishSpecialStartDate','dishSpecialStartTime','dishSpecialEndDate','dishSpecialEndTime'].forEach(id=>{ $(`#${id}`).required=false;$(`#${id}`).disabled=!special; });if(special){const dish=dishes.find(item=>item.id===$('#dishId').value);const schedule=dish?.specialSchedule||categorySchedules['Especial do dia']||{};setSplitDateTime('dishSpecialStart',schedule.start);setSplitDateTime('dishSpecialEnd',schedule.end);}else{setSplitDateTime('dishSpecialStart','');setSplitDateTime('dishSpecialEnd','');}}
+  function updateAffiliateField(){const category=$('#dishCategory').value;const existing=dishes.find(item=>item.id===$('#dishId').value);$('#dishCode').value=existing?.code||(category?generateDishCode(category):'');const active=isAffiliateCategory(category);$('#affiliateUrlField').hidden=!active;$('#dishAffiliateUrl').required=active;$('#dishAffiliateUrl').disabled=!active;const special=category==='Especial do dia';$('#dishIngredients').required=false;$('#dishSpecialSchedule').hidden=!special;['dishSpecialStartDate','dishSpecialStartTime','dishSpecialEndDate','dishSpecialEndTime'].forEach(id=>{if(document.getElementById(id)){$(`#${id}`).required=false;$(`#${id}`).disabled=!special;}});if(special){const schedule=existing?.specialSchedule||categorySchedules['Especial do dia']||{};setSplitDateTime('dishSpecialStart',schedule.start);setSplitDateTime('dishSpecialEnd',schedule.end);}else{setSplitDateTime('dishSpecialStart','');setSplitDateTime('dishSpecialEnd','');}}
   function editDish(id){const dish=dishes.find(item=>item.id===id);if(!dish)return;selectedDishPhotos=[];removedDishPhotoIndexes=new Set();$('#dishGalleryInput').value='';$('#dishCameraInput').value='';if(![...$('#dishCategory').options].some(option=>option.value===dish.category))$('#dishCategory').add(new Option(dish.category,dish.category));$('#dishId').value=id;$('#dishName').value=dish.name;$('#dishPrice').value=dish.price;$('#dishCategory').value=dish.category;$('#dishFeatured').checked=Boolean(dish.featured);$('#dishHidden').checked=Boolean(dish.hidden);$('#dishAffiliateUrl').value=dish.affiliateUrl||'';updateAffiliateField();$('#dishDescription').value=dish.description||'';$('#dishIngredients').value=dish.ingredients;renderDishPhotoPreview();$('#saveDish').innerHTML='Salvar alterações <span>✓</span>';$('#cancelEdit').hidden=false;$('#dishName').focus();}
   function renderDishPhotoPreview(){const holder=$('#dishPhotoPreview');holder.replaceChildren();const existing=dishes.find(dish=>dish.id===$('#dishId').value);const current=existing?dishImages(existing):[];const photos=[...current.map((src,index)=>({src,kind:'existing',index})),...selectedDishPhotos.map((file,index)=>({src:URL.createObjectURL(file),kind:'new',index}))];if(!photos.length)return;const title=document.createElement('small');title.textContent=`${photos.length} de 5 fotos`;holder.append(title);for(const photo of photos){if(photo.kind==='existing'&&removedDishPhotoIndexes.has(photo.index))continue;const item=document.createElement('span');item.className='dish-photo-item';const img=document.createElement('img');if(photo.kind==='new'){img.onload=img.onerror=()=>URL.revokeObjectURL(photo.src);}setDishImage(img,photo.src);img.alt='Prévia da foto do produto';const remove=document.createElement('button');remove.type='button';remove.className='dish-photo-remove';remove.dataset.removePhoto=photo.kind;remove.dataset.photoIndex=photo.index;remove.setAttribute('aria-label','Remover esta foto');remove.title='Remover esta foto';remove.textContent='×';item.append(img,remove);holder.append(item);}}
   $('#dishPhotoPreview').addEventListener('click',event=>{const button=event.target.closest('[data-remove-photo]');if(!button)return;const index=Number(button.dataset.photoIndex);if(button.dataset.removePhoto==='existing')removedDishPhotoIndexes.add(index);else selectedDishPhotos.splice(index,1);renderDishPhotoPreview();});
@@ -1063,6 +1150,14 @@
         }catch(error){finish(error);}
       };
       image.onerror=()=>finish(new Error("Formato de imagem nao suportado"));
+      image.src=url;
+    });
+  }
+  function compactDeliveryImage(file,maxSide=480){
+    return new Promise((resolve,reject)=>{
+      const image=new Image(),url=URL.createObjectURL(file);
+      image.onload=()=>{try{const scale=Math.min(1,maxSide/Math.max(image.naturalWidth,image.naturalHeight));const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));const context=canvas.getContext('2d');if(!context)throw new Error('Canvas indisponível');context.drawImage(image,0,0,canvas.width,canvas.height);resolve(canvas.toDataURL(file.type==='image/png'?'image/png':'image/jpeg',.82));}catch(error){reject(error);}finally{URL.revokeObjectURL(url);}};
+      image.onerror=()=>{URL.revokeObjectURL(url);reject(new Error('Não foi possível abrir a imagem.'));};
       image.src=url;
     });
   }
@@ -1162,6 +1257,7 @@
   const heroPositionControl=document.createElement('div');heroPositionControl.className='hero-position-control wide';heroPositionControl.innerHTML='Mover imagem principal<div class="hero-crop-control"><input id="heroPositionX" type="hidden" value="50"><input id="heroPosition" type="hidden" value="50"><div class="hero-image-adjust-row"><button type="button" class="hero-auto-fit" data-hero-fit aria-label="Ajustar imagem automaticamente ao topo" title="Ajustar automaticamente ao tamanho do topo">Ajustar<br>automático</button><button type="button" class="hero-auto-fit" data-hero-stretch aria-label="Esticar imagem para preencher o topo" title="Esticar imagem até preencher o topo">Esticar<br>imagem</button><div class="hero-zoom-buttons" role="group" aria-label="Ajustar tamanho da imagem"><button type="button" data-hero-zoom="-10" aria-label="Diminuir imagem">−</button><button type="button" data-hero-zoom="10" aria-label="Aumentar imagem">+</button></div></div><label class="hero-zoom-control">Aproximar / afastar<input id="heroZoom" type="range" min="100" max="200" value="100"></label><small id="heroPositionValue">Centro · zoom 100%</small></div>';
   $('#editHeroImage').closest('label').after(heroPositionControl);
   let heroImageDraft='';
+  let deliveryImageDraft='';
   let heroImageEditPending=false;
   const heroEditPreview=document.createElement('div');
   heroEditPreview.className='hero-edit-preview wide';
@@ -1586,7 +1682,7 @@
        if(returnToHero){$('#adminDialog').close();window.scrollTo({top:0,behavior:'smooth'});}
        await syncToSheet({action:'saveBusiness',business});
        closeOwnerPanelAfterSave();
-    }catch(error){console.error('Não foi possível salvar as configurações:',error);toast('Não foi possível salvar. Escolha uma imagem menor.');}
+    }catch(error){console.error('Não foi possível salvar as configurações:',error);toast(error.message||'Não foi possível salvar as configurações.');}
   });
   document.querySelectorAll('#panel-visual input[type="color"]').forEach(input=>input.addEventListener('input',()=>{input.style.backgroundColor=input.value;}));
   $('#panel-visual').querySelectorAll('input[type="color"],input[type="range"],select').forEach(input=>input.addEventListener('input',()=>{
@@ -1675,7 +1771,7 @@
   $('#visualForm').addEventListener('submit',async event=>{event.preventDefault();try{visualSettings={...visualSettings,page:$('#visualPageColor').value,heroText:$('#visualHeroText').value,sectionText:$('#visualSectionText').value,productText:$('#visualProductText').value,footerText:$('#visualFooterText').value,footerContactTextColor:$('#visualFooterContactTextColor').value,footerShadowColor:$('#visualFooterShadowColor').value,footerContactFont:$('#visualFooterContactFont').value,button:$('#visualButtonColor').value,opacity:Number($('#visualBackgroundOpacity').value)};localStorage.setItem('assisVisualSettings',JSON.stringify(visualSettings));business={...business,visualSettings:{...visualSettings}};applyVisualSettings();render();fillVisualForm();await syncToSheet({action:'saveBusiness',business});closeOwnerPanelAfterSave();}catch(error){console.error('Não foi possível salvar a aparência:',error);toast('Não foi possível salvar.');}});
   $('#removeVisualBackground').addEventListener('click',()=>{visualSettings.backgroundImage='';applyVisualSettings();localStorage.setItem('assisVisualSettings',JSON.stringify(visualSettings));fillVisualForm();persistVisualSettings(true);toast('Imagem de fundo removida.');});
   $('#resetVisual').addEventListener('click',()=>{visualSettings={...visualDefaults,backgroundImage:business.heroImage||''};applyVisualSettings();applyFooterSloganSetting();localStorage.setItem('assisVisualSettings',JSON.stringify(visualSettings));fillVisualForm();persistVisualSettings(true);toast('Aparência original restaurada.');});
-  document.querySelectorAll('.tab').forEach(button=>button.addEventListener('click',()=>{if(button.dataset.tab==='config'){pendingConfigAccess=true;$('#loginError').textContent='';$('#ownerPassword').value='';$('#loginDialog').showModal();setTimeout(()=>$('#ownerPassword').focus(),50);return;}document.querySelectorAll('.tab').forEach(tab=>tab.classList.toggle('active',tab===button));document.querySelectorAll('.admin-panel').forEach(panel=>panel.hidden=panel.id!==`panel-${button.dataset.tab}`);if(button.dataset.tab==='visual')fillVisualForm();if(button.dataset.tab==='identity'){ $('#editBusinessName').value=business.name;$('#editTagline').value=business.tagline;$('#editAddress').value=business.address||'';$('#editMapsUrl').value=business.mapsUrl||'';$('#editWhatsapp').value=business.whatsapp||'';$('#editDeliveryFee').value=business.deliveryFee??0;$('#editHeroImage').value='';$('#heroPositionX').value=business.heroPositionX??50;$('#heroPosition').value=business.heroPosition??50;$('#heroZoom').value=business.heroZoom??100;$('#heroPositionValue').textContent=`Horizontal ${$('#heroPositionX').value}% · vertical ${$('#heroPosition').value}% · zoom ${$('#heroZoom').value}%`;updateHeroEditPreview();}if(button.dataset.tab==='hours'){renderWeeklyHours();renderSpecialHours();}}));
+  document.querySelectorAll('.tab').forEach(button=>button.addEventListener('click',()=>{if(button.dataset.tab==='config'){pendingConfigAccess=true;$('#loginError').textContent='';$('#ownerPassword').value='';$('#loginDialog').showModal();setTimeout(()=>$('#ownerPassword').focus(),50);return;}document.querySelectorAll('.tab').forEach(tab=>tab.classList.toggle('active',tab===button));document.querySelectorAll('.admin-panel').forEach(panel=>panel.hidden=panel.id!==`panel-${button.dataset.tab}`);if(button.dataset.tab==='visual')fillVisualForm();if(button.dataset.tab==='identity'){ $('#editBusinessName').value=business.name;$('#editTagline').value=business.tagline;$('#editAddress').value=business.address||'';$('#editMapsUrl').value=business.mapsUrl||'';$('#editWhatsapp').value=business.whatsapp||'';$('#editDeliveryImageEnabled').checked=business.deliveryImageEnabled===true;deliveryImageDraft='';$('#editDeliveryImage').value='';$('#editDeliveryImagePreview').src=business.deliveryImage||'entrega.png';$('#editDeliveryFee').value=business.deliveryFee??0;$('#editHeroImage').value='';$('#heroPositionX').value=business.heroPositionX??50;$('#heroPosition').value=business.heroPosition??50;$('#heroZoom').value=business.heroZoom??100;$('#heroPositionValue').textContent=`Horizontal ${$('#heroPositionX').value}% · vertical ${$('#heroPosition').value}% · zoom ${$('#heroZoom').value}%`;updateHeroEditPreview();}if(button.dataset.tab==='hours'){renderWeeklyHours();renderSpecialHours();}}));
   $('#ogImagePreview')?.addEventListener('error', () => {
     $('#ogPreviewEmpty').hidden = false;
     $('#ogPreviewEmpty').textContent = 'Não foi possível carregar esta imagem. Confira o endereço público.';
@@ -1749,7 +1845,7 @@
     finally{dishTextCorrectionInProgress=false;}
   },true);
   let dishSaveInProgress=false;
-  $('#dishForm').addEventListener('submit',async event=>{event.preventDefault();if(dishSaveInProgress)return;const id=$('#dishId').value;const existing=dishes.find(dish=>dish.id===id);const name=$('#dishName').value.trim();const ingredients=$('#dishIngredients').value.trim();if(existing&&(name!==existing.name||ingredients!==existing.ingredients)){const password=window.prompt('Digite a senha da área restrita para alterar o nome ou as especificações.');if(password===null)return;if(password!==ownerPassword){showDishNotice('Senha incorreta. O nome e as especificações não foram alterados.');return;}}dishSaveInProgress=true;const form=$('#dishForm'),button=$('#saveDish'),previousLabel=button.innerHTML;let completed=false;form.inert=true;button.disabled=true;button.textContent='Salvando...';showDishNotice('Processando fotos e salvando o produto...','progress');try{let images=dishImages(existing||{}).filter((_,index)=>!removedDishPhotoIndexes.has(index));try{const files=selectedDishPhotos;if(files.length+images.length>5){showDishNotice(`Este produto aceita até 5 fotos. Já existem ${images.length}; remova algumas ou escolha menos fotos.`);return;}for(const file of files){if(file.size>30*1024*1024){showDishNotice('Cada foto deve ter até 30 MB.');return;}}for(const file of files)images.push(await compactImage(file));}catch(error){console.error('Não foi possível carregar as fotos:',error);showDishNotice('Não foi possível carregar as fotos.');return;}const image=images[0]||PHOTO('photo-1547592180-85f173990554');const selectedCategory=$('#dishCategory').value;let affiliateUrl='';if(isAffiliateCategory(selectedCategory)){try{const parsed=new URL($('#dishAffiliateUrl').value.trim());if(!['http:','https:'].includes(parsed.protocol))throw new Error('URL inválida');affiliateUrl=parsed.href;}catch(error){showDishNotice('Informe um link de afiliado válido começando com http:// ou https://.');$('#dishAffiliateUrl').focus();return;}}const specialStart=selectedCategory==='Especial do dia'?getSplitDateTime('dishSpecialStart'):'';const specialEnd=selectedCategory==='Especial do dia'?getSplitDateTime('dishSpecialEnd'):'';const specialSchedule=specialStart&&specialEnd?{start:specialStart,end:specialEnd}:undefined;const dish={id:id||`dish-${Date.now()}`,name,category:selectedCategory,price:Number($('#dishPrice').value),description:$('#dishDescription').value.trim(),ingredients,image,images,affiliateUrl,featured:Boolean(document.querySelector('#dishFeatured').checked),hidden:Boolean(document.querySelector('#dishHidden').checked),outOfStock:Boolean(existing?.outOfStock),...(specialSchedule?{specialSchedule}:{})};const previousDishes=dishes;if(dish.featured)dishes=dishes.map(item=>({...item,featured:false}));dishes=existing?dishes.map(item=>item.id===id?dish:item):[...dishes,dish];try{await save();}catch(error){dishes=previousDishes;console.error('Não foi possível salvar a vitrine:',error);showDishNotice('Não foi possível gravar no armazenamento do navegador. Verifique o espaço disponível no aparelho.');return;}const cloudSynced=await dishSyncQueue;completed=true;if(existing&&dishEditDialog.open){dishEditDialog.close();}else{closeOwnerPanelAfterSave();}resetDishForm();updateAffiliateField();render();renderAdmin();if(cloudSynced){toast(existing?'Produto atualizado!':'Produto adicionado à vitrine!');}else{showDishNotice('Produto salvo neste aparelho. A sincronizacao com o Drive esta pendente. Use o botao de sincronizar fotos.');}}catch(error){console.error('Falha ao salvar produto:',error);showDishNotice('Não foi possível concluir o salvamento. Tente novamente.');}finally{dishSaveInProgress=false;form.inert=false;button.disabled=false;if(!completed)button.innerHTML=previousLabel;}});
+  $('#dishForm').addEventListener('submit',async event=>{event.preventDefault();if(dishSaveInProgress)return;const id=$('#dishId').value;const existing=dishes.find(dish=>dish.id===id);const name=$('#dishName').value.trim();const ingredients=$('#dishIngredients').value.trim();if(existing&&(name!==existing.name||ingredients!==existing.ingredients)){const password=window.prompt('Digite a senha da área restrita para alterar o nome ou as especificações.');if(password===null)return;if(password!==ownerPassword){showDishNotice('Senha incorreta. O nome e as especificações não foram alterados.');return;}}dishSaveInProgress=true;const form=$('#dishForm'),button=$('#saveDish'),previousLabel=button.innerHTML;let completed=false;form.inert=true;button.disabled=true;button.textContent='Salvando...';showDishNotice('Processando fotos e salvando o produto...','progress');try{let images=dishImages(existing||{}).filter((_,index)=>!removedDishPhotoIndexes.has(index));try{const files=selectedDishPhotos;if(files.length+images.length>5){showDishNotice(`Este produto aceita até 5 fotos. Já existem ${images.length}; remova algumas ou escolha menos fotos.`);return;}for(const file of files){if(file.size>30*1024*1024){showDishNotice('Cada foto deve ter até 30 MB.');return;}}for(const file of files)images.push(await compactImage(file));}catch(error){console.error('Não foi possível carregar as fotos:',error);showDishNotice('Não foi possível carregar as fotos.');return;}const image=images[0]||PHOTO('photo-1547592180-85f173990554');const selectedCategory=$('#dishCategory').value;let affiliateUrl='';if(isAffiliateCategory(selectedCategory)){try{const parsed=new URL($('#dishAffiliateUrl').value.trim());if(!['http:','https:'].includes(parsed.protocol))throw new Error('URL inválida');affiliateUrl=parsed.href;}catch(error){showDishNotice('Informe um link de afiliado válido começando com http:// ou https://.');$('#dishAffiliateUrl').focus();return;}}const specialStart=selectedCategory==='Especial do dia'?getSplitDateTime('dishSpecialStart'):'';const specialEnd=selectedCategory==='Especial do dia'?getSplitDateTime('dishSpecialEnd'):'';const specialSchedule=specialStart&&specialEnd?{start:specialStart,end:specialEnd}:undefined;const dish={id:id||`dish-${Date.now()}`,code:existing?.code||generateDishCode(selectedCategory),name,category:selectedCategory,price:Number($('#dishPrice').value),description:$('#dishDescription').value.trim(),ingredients,image,images,affiliateUrl,featured:Boolean(document.querySelector('#dishFeatured').checked),hidden:Boolean(document.querySelector('#dishHidden').checked),outOfStock:Boolean(existing?.outOfStock),...(specialSchedule?{specialSchedule}:{})};const previousDishes=dishes;dishes=existing?dishes.map(item=>item.id===id?dish:item):[...dishes,dish];try{await save();}catch(error){dishes=previousDishes;console.error('Não foi possível salvar a vitrine:',error);showDishNotice('Não foi possível gravar no armazenamento do navegador. Verifique o espaço disponível no aparelho.');return;}const cloudSynced=await dishSyncQueue;completed=true;if(existing&&dishEditDialog.open){dishEditDialog.close();}else{closeOwnerPanelAfterSave();}resetDishForm();updateAffiliateField();render();renderAdmin();if(cloudSynced){toast(existing?'Produto atualizado!':'Produto adicionado à vitrine!');}else{showDishNotice('Produto salvo neste aparelho. A sincronizacao com o Drive esta pendente. Use o botao de sincronizar fotos.');}}catch(error){console.error('Falha ao salvar produto:',error);showDishNotice('Não foi possível concluir o salvamento. Tente novamente.');}finally{dishSaveInProgress=false;form.inert=false;button.disabled=false;if(!completed)button.innerHTML=previousLabel;}});
   customCategories.forEach(name=>{if(![...$('#dishCategory').options].some(option=>option.value===name))$('#dishCategory').add(new Option(name,name));});
   const dishSchedule=document.createElement('div');dishSchedule.id='dishSpecialSchedule';dishSchedule.className='dish-special-schedule wide';dishSchedule.hidden=true;dishSchedule.innerHTML='<p>O período é opcional. Se informar início e fim, o item ficará indisponível fora desse intervalo.</p><fieldset class="schedule-point"><legend>Disponível a partir de</legend><label>Data<input id="dishSpecialStartDate" type="date"></label><label>Hora<input id="dishSpecialStartTime" type="time"></label></fieldset><fieldset class="schedule-point"><legend>Disponível até</legend><label>Data<input id="dishSpecialEndDate" type="date"></label><label>Hora<input id="dishSpecialEndTime" type="time"></label></fieldset>';$('#dishCategory').closest('label').after(dishSchedule);
   $('#dishForm').addEventListener('submit',event=>{if($('#dishCategory').value!=='Especial do dia')return;const start=getSplitDateTime('dishSpecialStart'),end=getSplitDateTime('dishSpecialEnd');if(!start&&!end)return;if(!start||!end||new Date(end)<=new Date(start)){event.preventDefault();event.stopImmediatePropagation();toast('Preencha o início e o fim do período, com o fim depois do início.');}},true);
@@ -1885,7 +1981,7 @@
   $('#categoryForm').addEventListener('submit',async event=>{event.preventDefault();const input=$('#newCategory');const name=input.value.trim();if(!name)return;if(customCategories.some(item=>item.toLocaleLowerCase('pt-BR')===name.toLocaleLowerCase('pt-BR'))){toast('Essa categoria já existe.');return;}customCategories.push(name);localStorage.setItem('saborNordesteCategoriesV2',JSON.stringify(customCategories));business={...business,categories:customCategories};$('#dishCategory').add(new Option(name,name));renderCategoryManager();render();input.value='';await syncToSheet({action:'saveBusiness',business});closeOwnerPanelAfterSave();});
   $('#categoryManager').addEventListener('click',async event=>{const button=event.target.closest('[data-remove-category]');if(!button)return;const name=button.dataset.removeCategory;if(fixedCategories.includes(name)){toast('Essa categoria é fixa.');return;}const password=window.prompt(`Digite a senha da área restrita para remover a categoria “${name}”.`);if(password===null)return;if(password!==ownerPassword){toast('Senha incorreta. A categoria não foi removida.');return;}if(dishes.some(item=>item.category===name)){toast('Mova os produtos desta categoria antes de excluí-la.');return;}customCategories=customCategories.filter(item=>item!==name);localStorage.setItem('saborNordesteCategoriesV2',JSON.stringify(customCategories));business={...business,categories:customCategories};$('#dishCategory').querySelector(`option[value="${CSS.escape(name)}"]`)?.remove();renderCategoryManager();render();if(await syncToSheet({action:'saveBusiness',business}))toast('Categoria removida da planilha.');});
   $('#cancelEdit').addEventListener('click',()=>{resetDishForm();if(dishEditDialog.open)dishEditDialog.close();});
-  $('#adminList').addEventListener('click',async event=>{const stock=event.target.closest('[data-stock]');const edit=event.target.closest('[data-edit]');const remove=event.target.closest('[data-delete]');if(stock){const dish=dishes.find(item=>item.id===stock.dataset.stock);if(!dish)return;const password=window.prompt(`Digite a senha da área restrita para ${dish.outOfStock?'marcar como disponível':'marcar como em falta'} “${dish.name}”.`);if(password===null)return;if(password!==ownerPassword){toast('Senha incorreta. O estoque não foi alterado.');return;}dish.outOfStock=!dish.outOfStock;try{await save();render();renderAdmin();toast(dish.outOfStock?'Produto marcado como em falta.':'Produto marcado como disponível.');}catch(error){dish.outOfStock=!dish.outOfStock;console.error('Não foi possível salvar o estoque:',error);toast('Não foi possível salvar a alteração.');}return;}if(edit){openDishEditor(edit.dataset.edit);}if(remove){const dish=dishes.find(item=>item.id===remove.dataset.delete);if(dish&&confirm(`Excluir “${dish.name}” do cardápio?`)){const password=await requestPassword('Digite a senha da área restrita para excluir este produto.');if(password===null)return;const previousDishes=dishes;dishes=dishes.filter(item=>item.id!==dish.id);try{await save();render();renderAdmin();toast('Produto removido.');}catch(error){dishes=previousDishes;console.error(error);toast('Não foi possível remover o produto.');}}}});
+  $('#adminList').addEventListener('click',async event=>{const stock=event.target.closest('[data-stock]');const edit=event.target.closest('[data-edit]');const remove=event.target.closest('[data-delete]');if((stock||edit||remove)&&!catalogListUnlocked)return;if(stock){const dish=dishes.find(item=>item.id===stock.dataset.stock);if(!dish)return;const password=window.prompt(`Digite a senha da área restrita para ${dish.outOfStock?'marcar como disponível':'marcar como em falta'} “${dish.name}”.`);if(password===null)return;if(password!==ownerPassword){toast('Senha incorreta. O estoque não foi alterado.');return;}dish.outOfStock=!dish.outOfStock;try{await save();render();renderAdmin();toast(dish.outOfStock?'Produto marcado como em falta.':'Produto marcado como disponível.');}catch(error){dish.outOfStock=!dish.outOfStock;console.error('Não foi possível salvar o estoque:',error);toast('Não foi possível salvar a alteração.');}return;}if(edit){openDishEditor(edit.dataset.edit);}if(remove){const dish=dishes.find(item=>item.id===remove.dataset.delete);if(dish&&confirm(`Excluir “${dish.name}” do cardápio?`)){const password=await requestPassword('Digite a senha da área restrita para excluir este produto.');if(password===null)return;const previousDishes=dishes;dishes=dishes.filter(item=>item.id!==dish.id);try{await save();render();renderAdmin();toast('Produto removido.');}catch(error){dishes=previousDishes;console.error(error);toast('Não foi possível remover o produto.');}}}});
   $('#editBusinessName').required = false;
   $('#editTagline').required = false;
   $('#hoursForm').addEventListener('submit',async event=>{event.preventDefault();business.weeklyHours={};document.querySelectorAll('#weeklyHours [data-day]').forEach(row=>{business.weeklyHours[row.dataset.day]={closed:row.querySelector('[data-closed]').checked,openTime:row.querySelector('[data-open]').value,closeTime:row.querySelector('[data-close-time]').value};});try{localStorage.setItem('saborNordesteBusiness',JSON.stringify(business));renderBusinessHours();toast('Horário salvo!');await syncToSheet({action:'saveBusiness',business});closeOwnerPanelAfterSave();}catch(error){console.error('Não foi possível salvar o horário:',error);toast('Não foi possível salvar o horário.');}});
@@ -1909,6 +2005,13 @@
         }
         newHeroImage = heroImageDraft || await compactImage(file,1600,0.86);
       }
+      const deliveryFile=$('#editDeliveryImage').files[0];
+      let newDeliveryImage=deliveryImageDraft||business.deliveryImage||'entrega.png';
+      if(deliveryFile||newDeliveryImage.startsWith('data:image/')){
+        if(deliveryFile&&deliveryFile.size>8*1024*1024){toast('A imagem de entrega deve ter até 8 MB.');return;}
+        const imageData=deliveryImageDraft.startsWith('data:image/')?deliveryImageDraft:deliveryFile?await compactDeliveryImage(deliveryFile):newDeliveryImage;
+        newDeliveryImage=await uploadDeliveryImageToDrive(imageData);
+      }
       business = {
         ...business,
         name: $('#editBusinessName').value.trim(),
@@ -1920,6 +2023,8 @@
         ogImage: business.ogImage || defaultOgImage,
         ogTitle: $('#editBusinessName').value.trim(),
         whatsapp,
+        deliveryImageEnabled: $('#editDeliveryImageEnabled').checked,
+        deliveryImage: newDeliveryImage,
         deliveryFee: Number($('#editDeliveryFee').value),
         heroPositionX: Number($('#heroPositionX').value),
         heroPosition: Number($('#heroPosition').value),
@@ -1929,6 +2034,7 @@
         heroImage: newHeroImage
       };
       heroImageDraft=newHeroImage;
+      deliveryImageDraft=newDeliveryImage;
       heroTransparencyPreview=null;
       localStorage.setItem('saborNordesteBusiness', JSON.stringify(business));
       setIdentityEditing(false);
@@ -1939,7 +2045,7 @@
       closeOwnerPanelAfterSave();
     } catch (error) {
       console.error('Não foi possível salvar as configurações:', error);
-      toast('Não foi possível salvar. Escolha uma imagem menor.');
+      toast(error.message||'Não foi possível salvar as configurações.');
     }
   });
   $('#removeHeroImage').addEventListener('click', async () => {
@@ -1958,10 +2064,10 @@
     }
   });
   $('#passwordForm').addEventListener('submit',event=>{event.preventDefault();const error=$('#passwordError');error.textContent='';if($('#currentPassword').value!==ownerPassword){error.textContent='A senha atual não confere.';return;}if($('#newPassword').value!==$('#confirmPassword').value){error.textContent='As senhas novas não conferem.';return;}ownerPassword=$('#newPassword').value;localStorage.setItem('saborNordesteOwnerPassword',ownerPassword);event.target.reset();toast('Senha alterada com sucesso!');closeOwnerPanelAfterSave();});
-  function renderCart(){const count=cart.reduce((sum,item)=>sum+item.quantity,0);$('#cartCount').textContent=count;$('#cartItems').innerHTML=cart.length?cart.map(item=>`<div class="cart-row"><div class="cart-row-copy"><b>${esc(item.name)}</b><small>${money(item.price)} cada${item.preference?`<br>Preferência: ${esc(item.preference)}`:''}</small></div><div class="quantity-control"><button type="button" data-cart-minus="${esc(item.id)}">−</button><span>${item.quantity}</span><button type="button" data-cart-plus="${esc(item.id)}">＋</button></div><strong>${money(item.price*item.quantity)}</strong></div>`).join(''):'<div class="cart-empty">Sua lista está vazia. Selecione produtos ou serviços da vitrine.</div>';const subtotal=cart.reduce((sum,item)=>sum+item.price*item.quantity,0);const isDelivery=$('#orderMode').value==='delivery';const hasDeliveryFee=business.deliveryFee!==null&&business.deliveryFee!==''&&Number.isFinite(Number(business.deliveryFee));const offersDelivery=!hasDeliveryFee||Number(business.deliveryFee)>0;$('#orderModeLabel').hidden=!offersDelivery;if(!offersDelivery)$('#orderMode').value='pickup';const fee=isDelivery&&hasDeliveryFee?Number(business.deliveryFee):0;const total=subtotal+fee;$('#deliveryRow').hidden=!isDelivery||!offersDelivery;$('#cartSubtotal').textContent=money(subtotal);$('#cartDelivery').textContent=hasDeliveryFee?money(fee):'A combinar';$('#cartTotal').textContent=money(total);const phone=String(business.whatsapp||'').replace(/\D/g,'');const checkout=$('#checkoutWhatsapp');checkout.hidden=cart.length===0||phone.length<10;$('#cartHint').textContent=cart.length&&!checkout.hidden?'Confira os itens, a modalidade e o total e envie sua solicitação pelo WhatsApp.':cart.length?'Cadastre o WhatsApp da loja nas configurações para receber solicitações.':'';if(!checkout.hidden){const number=phone.startsWith('55')?phone:`55${phone}`;const lines=cart.map(item=>`${item.quantity}x ${item.name} — ${money(item.price*item.quantity)}${item.preference?`\n   Preferência: ${item.preference}`:''}`).join('\n');const mode=isDelivery&&offersDelivery?'Receber no endereço':'Retirar no Local';const orderHeader=`${normalizeOrderMessage(business.orderMessage)} (${mode}):`;checkout.href=`https://wa.me/${number}?text=${encodeURIComponent(`${orderHeader}\n${lines}\nSubtotal: ${money(subtotal)}\n${isDelivery&&offersDelivery?`Entrega: ${hasDeliveryFee?money(fee):'A combinar'}\n`:''}Total: ${money(total)}`)}`;}}
+  function renderCart(){const count=cart.reduce((sum,item)=>sum+item.quantity,0);$('#cartCount').textContent=count;$('#cartItems').innerHTML=cart.length?cart.map(item=>`<div class="cart-row"><div class="cart-row-copy"><b>${esc(item.name)}</b><small>${money(item.price)} cada${item.preference?`<br>Preferência: ${esc(item.preference)}`:''}</small></div><div class="quantity-control"><button type="button" data-cart-minus="${esc(item.id)}">−</button><span>${item.quantity}</span><button type="button" data-cart-plus="${esc(item.id)}">＋</button></div><strong>${money(item.price*item.quantity)}</strong></div>`).join(''):'<div class="cart-empty">Sua lista está vazia. Selecione produtos ou serviços da vitrine.</div>';const subtotal=cart.reduce((sum,item)=>sum+item.price*item.quantity,0);const isDelivery=$('#orderMode').value==='delivery';const hasDeliveryFee=business.deliveryFee!==null&&business.deliveryFee!==''&&Number.isFinite(Number(business.deliveryFee));const offersDelivery=!hasDeliveryFee||Number(business.deliveryFee)>0;$('#orderModeLabel').hidden=!offersDelivery;if(!offersDelivery)$('#orderMode').value='pickup';const fee=isDelivery&&hasDeliveryFee?Number(business.deliveryFee):0;const total=subtotal+fee;$('#deliveryRow').hidden=!isDelivery||!offersDelivery;$('#cartSubtotal').textContent=money(subtotal);$('#cartDelivery').textContent=hasDeliveryFee?money(fee):'A combinar';$('#cartTotal').textContent=money(total);const phone=String(business.whatsapp||'').replace(/\D/g,'');const checkout=$('#checkoutWhatsapp');checkout.hidden=cart.length===0||phone.length<10;$('#cartHint').textContent=cart.length&&!checkout.hidden?'Confira os itens, a modalidade e o total e envie sua solicitação pelo WhatsApp.':cart.length?'Cadastre o WhatsApp da loja nas configurações para receber solicitações.':'';if(!checkout.hidden){const number=phone.startsWith('55')?phone:`55${phone}`;const lines=cart.map(item=>`${item.quantity}x ${item.name} · Código ${item.code} — ${money(item.price*item.quantity)}${item.preference?`\n   Preferência: ${item.preference}`:''}`).join('\n');const mode=isDelivery&&offersDelivery?'Receber no endereço':'Retirar no Local';const orderHeader=`${normalizeOrderMessage(business.orderMessage)} (${mode}):`;checkout.href=`https://wa.me/${number}?text=${encodeURIComponent(`${orderHeader}\n${lines}\nSubtotal: ${money(subtotal)}\n${isDelivery&&offersDelivery?`Entrega: ${hasDeliveryFee?money(fee):'A combinar'}\n`:''}Total: ${money(total)}`)}`;}}
   $('#orderMode').addEventListener('change',renderCart);
   $('#checkoutWhatsapp').addEventListener('click',()=>{cart=[];renderCart();});
-  $('#addToCart').addEventListener('click',()=>{const dish=dishes.find(item=>item.id===selectedDishId);if(!dish)return;if(!isSpecialCategory(dish.category)&&!isBusinessOpen()){renderBusinessHours();toast('A solicitação fica disponível durante o horário de funcionamento.');return;}if(!isDishAvailable(dish)){render();$('#foodDialog').close();toast('Este Especial do dia está fora do período programado.');return;}const preference=$('#productPreference').value.trim();const existing=cart.find(item=>item.id===dish.id&&item.preference===preference);if(existing)existing.quantity++;else cart.push({id:dish.id,name:dish.name,price:Number(dish.price),quantity:1,preference});renderCart();$('#foodDialog').close();$('#cartDialog').showModal();});
+  $('#addToCart').addEventListener('click',()=>{const dish=dishes.find(item=>item.id===selectedDishId);if(!dish)return;if(!isSpecialCategory(dish.category)&&!isBusinessOpen()){renderBusinessHours();toast('A solicitação fica disponível durante o horário de funcionamento.');return;}if(!isDishAvailable(dish)){render();$('#foodDialog').close();toast('Este Especial do dia está fora do período programado.');return;}const preference=$('#productPreference').value.trim();const existing=cart.find(item=>item.id===dish.id&&item.preference===preference);if(existing)existing.quantity++;else cart.push({id:dish.id,name:dish.name,code:dish.code,price:Number(dish.price),quantity:1,preference});renderCart();$('#foodDialog').close();$('#cartDialog').showModal();});
   $('#shareLaunch').addEventListener('click',async()=>{
     const sharedUrl=new URL(location.href);
     const shareData={title:business.name||document.title,text:business.shareText||'Confira a vitrine de Assis Serviços Digitais',url:sharedUrl.href};
@@ -1985,12 +2091,23 @@
     }catch(error){console.warn('A cópia automática do link não ficou disponível.',error);}
     window.prompt('Copie o link da vitrine para compartilhar:',shareData.url);
   });
+  $('#editDeliveryImage').addEventListener('change',async event=>{
+    const file=event.currentTarget.files[0];
+    deliveryImageDraft='';
+    if(!file)return;
+    if(file.size>8*1024*1024){toast('A imagem de entrega deve ter até 8 MB.');event.currentTarget.value='';return;}
+    try{deliveryImageDraft=await compactDeliveryImage(file);$('#editDeliveryImagePreview').src=deliveryImageDraft;}
+    catch(error){console.error('Não foi possível carregar a imagem de entrega:',error);toast('Não foi possível carregar a imagem de entrega.');event.currentTarget.value='';}
+  });
+  $('#resetDeliveryImage').addEventListener('click',()=>{deliveryImageDraft='entrega.png';$('#editDeliveryImage').value='';$('#editDeliveryImagePreview').src='entrega.png';});
+  $('.admin-tabs [data-tab="identity"]').addEventListener('click',()=>{const source=business.deliveryImage||'entrega.png';setDishImage($('#editDeliveryImagePreview'),source);});
   const identityEditFields=[...$('#identityForm').querySelectorAll('input:not([type="hidden"]),select,textarea')];
   const editShareTextField=$('#editShareText');
   const editShareTextToggle=$('#editShareTextToggle');
   let identityEditing=false;
   function setIdentityEditing(enabled){
     identityEditing=enabled;
+    $('#resetDeliveryImage').disabled=!enabled;
     identityEditFields.forEach(field=>{
       if(field.type==='file'||field.tagName==='SELECT'||field.type==='checkbox'||field.type==='radio')field.disabled=!enabled;
       else field.readOnly=!enabled;
