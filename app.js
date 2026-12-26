@@ -208,6 +208,17 @@
   $('#installHelpClose').addEventListener('click', () => installHelpDialog.close());
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     window.addEventListener('load', () => {
+      const hadController=Boolean(navigator.serviceWorker.controller);
+      let updateReloadPending=false;
+      const reloadWhenIdle=()=>{
+        if(!updateReloadPending||document.querySelector('dialog[open]'))return;
+        updateReloadPending=false;location.reload();
+      };
+      navigator.serviceWorker.addEventListener('controllerchange',()=>{
+        if(!hadController)return;
+        updateReloadPending=true;reloadWhenIdle();
+      });
+      document.querySelectorAll('dialog').forEach(dialog=>dialog.addEventListener('close',reloadWhenIdle));
       navigator.serviceWorker.register('./service-worker.js', { updateViaCache: 'none' }).then(registration => {
         const checkForUpdates = () => registration.update().catch(error => console.error('Falha ao buscar atualização:', error));
         checkForUpdates();
@@ -2547,7 +2558,14 @@
     try{
       $('#ownerButton').disabled=false;
       render();
-      window.setInterval(()=>{renderBusinessHours();render();}, 1000);
+      const availabilitySignature=()=>dishes.map(dish=>dish.id+':'+Number(isDishAvailable(dish,Date.now()))).join('|');
+      let lastAvailability=availabilitySignature();
+      window.setInterval(()=>{
+        if(document.hidden)return;
+        renderBusinessHours();
+        const next=availabilitySignature();
+        if(next!==lastAvailability){lastAvailability=next;render();}
+      },15000);
       await retryPendingSheetWrites();
       await loadFromSheet();
       void refreshAudioLibrary(true).catch(error=>console.error('Não foi possível carregar os áudios:',error));

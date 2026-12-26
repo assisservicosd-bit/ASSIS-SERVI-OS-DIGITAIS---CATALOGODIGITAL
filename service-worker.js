@@ -1,10 +1,11 @@
 'use strict';
 
-const CACHE_NAME = 'sabor-nordeste-pizzaria-v198';
-const APP_FILES = ['./', './index.html', './styles.css', './settings.css', './app.js', './theme-examples.js', './manifest.webmanifest', './icon.ico', './apple-touch-icon.png', './icon-192.png', './icon-512.png', './icon-512-maskable.png', './entrega.png', './mapa.png', './capa-compartilhamento.jpg'];
-
+const CACHE_NAME = 'sabor-nordeste-pizzaria-v199';
+const CORE_FILES = ['./index.html','./styles.css?v=199','./settings.css?v=199','./app.js?v=mapa-v199','./manifest.webmanifest'];
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(APP_FILES)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE_NAME).then(cache =>
+    Promise.all(CORE_FILES.map(url => cache.add(url).catch(() => null)))
+  ).then(() => self.skipWaiting()));
 });
 
 // Recebe mensagens enviadas pelo serviço Web Push associado à inscrição do
@@ -61,22 +62,32 @@ self.addEventListener('activate', event => {
 });
 
 self.addEventListener('fetch', event => {
-  if (event.request.method !== 'GET' || new URL(event.request.url).origin !== self.location.origin) return;
-  if (event.request.mode === 'navigate') {
-    event.respondWith(fetch(event.request).then(response => {
-      const copy = response.clone();
-      caches.open(CACHE_NAME).then(cache => cache.put('./index.html', copy));
+  const request = event.request;
+  if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
+  if (request.mode === 'navigate') {
+    const network = fetch(request).then(response => {
+      if (response.ok) {
+        const copy = response.clone();
+        caches.open(CACHE_NAME).then(cache => cache.put('./index.html', copy));
+      }
       return response;
-    }).catch(() => caches.match('./index.html')));
+    });
+    const fallback = new Promise(resolve => setTimeout(resolve, 1800))
+      .then(() => caches.match('./index.html'));
+    event.respondWith(Promise.race([network.catch(() => caches.match('./index.html')), fallback])
+      .then(response => response || network));
+    event.waitUntil(network.catch(() => null));
     return;
   }
-  // Prioriza a versão publicada para que alterações apareçam logo; mantém
-  // a cópia local como alternativa quando o aparelho estiver sem conexão.
-  event.respondWith(fetch(event.request).then(response => {
-    if (response.ok) {
-      const copy = response.clone();
-      event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.put(event.request, copy)));
-    }
-    return response;
-  }).catch(() => caches.match(event.request)));
+  if (!['script','style','image','manifest','font'].includes(request.destination)) return;
+  event.respondWith(caches.match(request).then(cached => {
+    if (cached) return cached;
+    return fetch(request).then(response => {
+      if (response.ok) {
+        const copy = response.clone();
+        caches.open(CACHE_NAME).then(cache => cache.put(request, copy));
+      }
+      return response;
+    });
+  }));
 });
