@@ -657,3 +657,15 @@ footer .footer-contact-row:has(#deliveryImage:not([hidden])) #businessPhone:not(
   width:100%;margin:0;padding:4px 0;text-align:center;
   font-size:clamp(16px,4.5vw,25px);line-height:1.2;
 }
+
+/* Telefone e entrega 25% maiores */
+footer .footer-contact-row:has(#deliveryImage:not([hidden])):has(#businessPhone:not([hidden]),#footerIdentityImage-phone:not([hidden])){
+  max-width:450px;
+}
+footer .footer-contact-row:has(#deliveryImage:not([hidden])) #footerIdentityImage-phone:not([hidden]),
+footer .footer-contact-row:has(#deliveryImage:not([hidden])) #deliveryImage:not([hidden]){
+  height:clamp(75px,22.5vw,125px);
+}
+footer .footer-contact-row:has(#deliveryImage:not([hidden])) #businessPhone:not([hidden]){
+  font-size:clamp(20px,5.625vw,31.25px);
+}
