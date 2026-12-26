@@ -541,7 +541,8 @@
     const mapLink=$('#footerMapLink');
     const lat=business.mapLatitude, lng=business.mapLongitude;
     const hasCoords=lat!==undefined&&lat!==null&&lat!==''&&lng!==undefined&&lng!==null&&lng!==''&&Number.isFinite(Number(lat))&&Number.isFinite(Number(lng))&&Math.abs(Number(lat))<=90&&Math.abs(Number(lng))<=180;
-    let mapUrl=business.address?.trim()?'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(business.address.trim()):'';
+    let mapUrl=business.mapUseCoordinates===true&&hasCoords?'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(lat+','+lng):'';
+    if(!mapUrl)mapUrl=business.address?.trim()?'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(business.address.trim()):'';
     if(!mapUrl){try{const url=new URL(business.mapsUrl||'');if(['https:','http:'].includes(url.protocol))mapUrl=url.href;}catch{}}
     if(!mapUrl&&hasCoords)mapUrl='https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(lat+','+lng);
     mapLink.hidden=false;
@@ -1273,7 +1274,7 @@
     $('#editMapImage').value='';
     const source=business.mapImage||'mapa.png';
     if(source.startsWith('drive:'))setDishImage($('#editMapImagePreview'),source);else $('#editMapImagePreview').src=source;
-    $('#mapCoordinateStatus').textContent='O rodapé usa o endereço da loja. Sem endereço, usa o link cadastrado ou as coordenadas.';
+    $('#mapCoordinateStatus').textContent=business.mapUseCoordinates===true?'O rodapé usa as coordenadas fixadas.':'Capture o GPS no local e salve para fixar a localização no rodapé.';
   }
   $('.admin-tabs [data-tab="identity"]').addEventListener('click',fillMapSettings);
   const checkMapPoint=document.createElement('a');
@@ -1292,20 +1293,42 @@
   $('#editMapLongitude').addEventListener('input',updateMapPointLink);
   $('.admin-tabs [data-tab="identity"]').addEventListener('click',updateMapPointLink);
   updateMapPointLink();
+  let mapUseCoordinatesDraft=false;
+  const useAddressButton=document.createElement('button');
+  useAddressButton.type='button';useAddressButton.className='text-button';useAddressButton.textContent='Usar endereço no rodapé';
+  checkMapPoint.after(useAddressButton);
+  useAddressButton.addEventListener('click',()=>{
+    mapUseCoordinatesDraft=false;
+    $('#mapCoordinateStatus').textContent='O rodapé usará o endereço após salvar.';
+  });
+  $('.admin-tabs [data-tab="identity"]').addEventListener('click',()=>{mapUseCoordinatesDraft=business.mapUseCoordinates===true;});
+  $('#editMapLatitude').addEventListener('input',()=>{mapUseCoordinatesDraft=true;});
+  $('#editMapLongitude').addEventListener('input',()=>{mapUseCoordinatesDraft=true;});
   $('#captureMapCoordinates').addEventListener('click',()=>{
-    const button=$('#captureMapCoordinates'), status=$('#mapCoordinateStatus');
+    const button=$('#captureMapCoordinates'),status=$('#mapCoordinateStatus');
     if(!navigator.geolocation){status.textContent='Geolocalização indisponível neste navegador.';return;}
-    button.disabled=true;status.textContent='Capturando localização…';
-    navigator.geolocation.getCurrentPosition(position=>{
-      $('#editMapLatitude').value=position.coords.latitude.toFixed(6);
-      $('#editMapLongitude').value=position.coords.longitude.toFixed(6);
-      updateMapPointLink();
-      status.textContent='Precisão informada pelo aparelho: cerca de '+Math.round(position.coords.accuracy)+' m. Confira o ponto no mapa antes de salvar. O endereço cadastrado tem prioridade no rodapé.';
+    button.disabled=true;status.textContent='Buscando GPS de alta precisão. Fique no local por alguns segundos…';
+    let best=null,watchId=null,done=false;
+    const started=Date.now();
+    const timer=setTimeout(()=>finish(),25000);
+    function finish(error){
+      if(done)return;done=true;clearTimeout(timer);
+      if(watchId!==null)navigator.geolocation.clearWatch(watchId);
       button.disabled=false;
-    },error=>{
-      status.textContent=error.code===1?'Permita o acesso à localização no navegador.':'Não foi possível capturar a localização. Tente novamente.';
-      button.disabled=false;
-    },{enableHighAccuracy:true,timeout:15000,maximumAge:0});
+      if(!best){status.textContent=error?.code===1?'Permita o acesso à localização no navegador.':'GPS indisponível. Ative a localização precisa e tente novamente.';return;}
+      $('#editMapLatitude').value=best.latitude.toFixed(6);
+      $('#editMapLongitude').value=best.longitude.toFixed(6);
+      mapUseCoordinatesDraft=true;updateMapPointLink();
+      status.textContent='Melhor precisão informada: cerca de '+Math.round(best.accuracy)+' m. Confira o ponto no Google Maps e salve para fixar no rodapé.';
+    }
+    watchId=navigator.geolocation.watchPosition(position=>{
+      if(done)return;
+      const coords=position.coords;
+      if(!Number.isFinite(coords.accuracy))return;
+      if(!best||coords.accuracy<best.accuracy)best={latitude:coords.latitude,longitude:coords.longitude,accuracy:coords.accuracy};
+      status.textContent='Buscando GPS. Melhor precisão até agora: cerca de '+Math.round(best.accuracy)+' m.';
+      if(best.accuracy<=10&&Date.now()-started>=5000)finish();
+    },error=>{if(error.code===1)finish(error);},{enableHighAccuracy:true,timeout:20000,maximumAge:0});
   });
   $('#editMapImage').addEventListener('change',async event=>{
     const file=event.target.files[0];if(!file)return;
@@ -2075,6 +2098,7 @@
         orderMessage: normalizeOrderMessage($('#editOrderMessage').value),
         address: $('#editAddress').value.trim(),
         mapsUrl: $('#editMapsUrl').value.trim(),
+        mapUseCoordinates: mapUseCoordinatesDraft,
         mapLatitude: $('#editMapLatitude').value,
         mapLongitude: $('#editMapLongitude').value,
         mapImage: mapImageDraft || business.mapImage || 'mapa.png',
