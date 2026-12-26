@@ -531,6 +531,10 @@ function doGet(e) {
     try { return jsonOutput(driveAccountList()); }
     catch (error) { return jsonOutput({ error: 'Nao foi possivel consultar as contas.' }); }
   }
+  if (params.action === 'themeImage') {
+    try { return jsonOutput(readThemeImage(String(params.month || ''), String(params.slot || ''))); }
+    catch (error) { return jsonOutput({ error: 'Imagem de tema indisponivel.' }); }
+  }
   if (params.action === 'catalogImage') {
     try { return jsonOutput(catalogImageResponse(params.fileId)); }
     catch (error) { return jsonOutput({ error: 'Foto indisponivel' }); }
@@ -663,6 +667,10 @@ function doPost(e) {
       CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify({ status: 'ok' }), 21600);
     }
 
+    if (payload.action === 'saveThemeImage' && catalogRevision) {
+      const result = saveThemeImage(payload);
+      CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify(result), 21600);
+    }
     if (payload.action === 'saveDeliveryImage' && catalogRevision) {
       const storedImage = storeCatalogImages([{ image: payload.image }])[0].image;
       if (!/^drive:[A-Za-z0-9_-]+(?::[A-Za-z0-9_-]+)?$/.test(storedImage)) throw new Error('Nao foi possivel salvar a imagem no Google Drive.');
@@ -789,4 +797,52 @@ function correctDishTextWithGemini(payload) {
     description: typeof corrected.description === 'string' ? corrected.description.trim().slice(0, 4000) : original.description,
     specifications: typeof corrected.specifications === 'string' ? corrected.specifications.trim().slice(0, 4000) : original.specifications
   };
+}
+
+const THEME_MONTHS = ['janeiro','fevereiro','marco','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
+function themeFolder(month, create) {
+  if (!THEME_MONTHS.includes(month)) throw new Error('Mes invalido.');
+  const props = PropertiesService.getScriptProperties();
+  let root = null;
+  const id = props.getProperty('THEMES_FOLDER_ID');
+  if (id) root = DriveApp.getFolderById(id);
+  if (!root) {
+    const found = DriveApp.getRootFolder().getFoldersByName('temas');
+    if (found.hasNext()) root = found.next();
+    else if (create) root = DriveApp.getRootFolder().createFolder('temas');
+    if (root) props.setProperty('THEMES_FOLDER_ID', root.getId());
+  }
+  if (!root) return null;
+  if (create) THEME_MONTHS.forEach(name => {
+    const folderName = name === 'marco' ? 'março' : name;
+    const folders = root.getFoldersByName(folderName);
+    if (!folders.hasNext()) root.createFolder(folderName);
+  });
+  const folders = root.getFoldersByName(month === 'marco' ? 'março' : month);
+  return folders.hasNext() ? folders.next() : null;
+}
+function saveThemeImage(payload) {
+  const slot = String(payload.slot || '');
+  if (!['topo','banner'].includes(slot)) throw new Error('Imagem de tema invalida.');
+  const image = String(payload.image || '');
+  const encoded = image.startsWith('data:image/png;base64,') ? image.slice(22) : '';
+  if (!encoded || encoded.length > 12000000 || !/^[A-Za-z0-9+/=]+$/.test(encoded)) throw new Error('Envie um PNG de ate 8 MB.');
+  const match = [image, encoded];
+  const folder = themeFolder(String(payload.month || ''), true);
+  const name = slot + '.png';
+  const previous = folder.getFilesByName(name);
+  const old = [];
+  while (previous.hasNext()) old.push(previous.next());
+  const file = folder.createFile(Utilities.newBlob(Utilities.base64Decode(match[1]), 'image/png', name));
+  old.forEach(item => item.setTrashed(true));
+  return { status: 'ok', image: 'theme:' + payload.month + ':' + slot };
+}
+function readThemeImage(month, slot) {
+  if (!['topo','banner'].includes(slot)) throw new Error('Imagem invalida.');
+  const folder = themeFolder(month, false);
+  if (!folder) throw new Error('Tema indisponivel.');
+  const files = folder.getFilesByName(slot + '.png');
+  if (!files.hasNext()) throw new Error('Imagem indisponivel.');
+  const blob = files.next().getBlob();
+  return { data: 'data:image/png;base64,' + Utilities.base64Encode(blob.getBytes()) };
 }
