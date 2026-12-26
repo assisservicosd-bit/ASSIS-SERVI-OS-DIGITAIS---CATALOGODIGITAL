@@ -550,6 +550,7 @@
     const formattedPhone=phoneDigits.length===11?`(${phoneDigits.slice(0,2)}) ${phoneDigits.slice(2,7)}-${phoneDigits.slice(7)}`:phoneDigits.length===10?`(${phoneDigits.slice(0,2)}) ${phoneDigits.slice(2,6)}-${phoneDigits.slice(6)}`:'';
     footerPhone.textContent=formattedPhone;
     footerPhone.hidden=!formattedPhone||visualSettings.footerPhoneEnabled===false;
+    renderIdentityImages(address,footerPhone,formattedPhone);
     const mapLink=$('#footerMapLink');
     const lat=business.mapLatitude, lng=business.mapLongitude;
     const hasCoords=lat!==undefined&&lat!==null&&lat!==''&&lng!==undefined&&lng!==null&&lng!==''&&Number.isFinite(Number(lat))&&Number.isFinite(Number(lng))&&Math.abs(Number(lat))<=90&&Math.abs(Number(lng))<=180;
@@ -2115,8 +2116,16 @@
         const imageData=mapImageDraft.startsWith('data:image/')?mapImageDraft:mapFile?await compactDeliveryImage(mapFile):newMapImage;
         newMapImage=await uploadDeliveryImageToDrive(imageData);
       }
+      const identityImages={};
+      for(const kind of ['address','phone']){
+        const selected=$('#identityImage-'+kind).files[0];
+        let source=identityImageRemoved[kind]?'':business[kind+'Image']||'';
+        if(selected)source=await uploadDeliveryImageToDrive(await readIdentityPng(selected));
+        identityImages[kind+'Image']=source;
+      }
       business = {
         ...business,
+        ...identityImages,
         name: $('#editBusinessName').value.trim(),
         tagline: $('#editTagline').value.trim(),
         shareText: $('#editShareText').value.trim() || 'Confira a vitrine de Assis Serviços Digitais',
@@ -2471,6 +2480,58 @@
     }catch(error){themeStatus(error.message||'Não foi possível enviar os PNGs.');}
     finally{setThemeLibraryBusy(false);}
   });
+
+  const identityImageRemoved={address:false,phone:false};
+  async function readIdentityPng(file){
+    if(!file||file.size>8*1024*1024)throw new Error('Escolha um PNG de até 8 MB.');
+    const bytes=new Uint8Array(await file.slice(0,8).arrayBuffer());
+    if(![137,80,78,71,13,10,26,10].every((value,index)=>bytes[index]===value))throw new Error('O arquivo precisa ser um PNG.');
+    return new Promise((resolve,reject)=>{
+      const reader=new FileReader();reader.onload=()=>resolve('data:image/png;base64,'+String(reader.result).split(',')[1]);
+      reader.onerror=()=>reject(new Error('Não foi possível ler o PNG.'));reader.readAsDataURL(file);
+    });
+  }
+  for(const [kind,field,label] of [['address','editAddress','endereço'],['phone','editWhatsapp','telefone']]){
+    const section=document.createElement('div');section.className='identity-image-control';
+    section.innerHTML='<strong>Imagem do '+label+'</strong><div class="identity-image-actions"><button type="button" class="text-button" data-pick-identity-image="'+kind+'">Escolher PNG</button><button type="button" class="text-button" data-remove-identity-image="'+kind+'">Remover imagem</button></div>'+
+      '<input type="file" id="identityImage-'+kind+'" accept="image/*,.png" hidden><img id="identityPreview-'+kind+'" class="identity-image-preview" alt="Prévia do '+label+'" hidden><small>PNG transparente de até 8 MB. Salve para enviar ao Drive.</small>';
+    $('#'+field).closest('label').after(section);
+    const input=$('#identityImage-'+kind),preview=$('#identityPreview-'+kind);
+    section.querySelector('[data-pick-identity-image]').addEventListener('click',()=>input.click());
+    section.querySelector('[data-remove-identity-image]').addEventListener('click',()=>{
+      identityImageRemoved[kind]=true;input.value='';preview.hidden=true;preview.removeAttribute('src');
+    });
+    input.addEventListener('change',async()=>{
+      if(!input.files[0])return;
+      try{preview.src=await readIdentityPng(input.files[0]);preview.hidden=false;identityImageRemoved[kind]=false;}
+      catch(error){input.value='';toast(error.message);}
+    });
+  }
+  function fillIdentityImages(){
+    for(const kind of ['address','phone']){
+      identityImageRemoved[kind]=false;
+      $('#identityImage-'+kind).value='';
+      const preview=$('#identityPreview-'+kind),source=business[kind+'Image']||'';
+      preview.hidden=!source;
+      if(source)setDishImage(preview,source);else preview.removeAttribute('src');
+    }
+  }
+  $('.admin-tabs [data-tab="identity"]').addEventListener('click',fillIdentityImages);
+  function renderIdentityImages(address,phone,formattedPhone){
+    for(const [kind,anchor,enabled,description] of [
+      ['address',address,visualSettings.footerAddressEnabled!==false,business.address||'Endereço da loja'],
+      ['phone',phone,visualSettings.footerPhoneEnabled!==false,formattedPhone||'Telefone da loja']
+    ]){
+      let image=$('#footerIdentityImage-'+kind);
+      if(!image){image=document.createElement('img');image.id='footerIdentityImage-'+kind;image.className='footer-identity-image';anchor.after(image);}
+      const source=business[kind+'Image']||'';
+      image.hidden=!source||!enabled;image.alt=description;
+      if(source){if(image.dataset.identitySource!==source){image.dataset.identitySource=source;setDishImage(image,source);}}
+      else{delete image.dataset.identitySource;image.removeAttribute('src');}
+      if(source)anchor.hidden=true;
+    }
+  }
+
   const identityEditFields=[...$('#identityForm').querySelectorAll('input:not([type="hidden"]),select,textarea')];
   const editShareTextField=$('#editShareText');
   const editShareTextToggle=$('#editShareTextToggle');
@@ -2478,6 +2539,7 @@
   function setIdentityEditing(enabled){
     identityEditing=enabled;
     $('#resetDeliveryImage').disabled=!enabled;
+    $('#identityForm').querySelectorAll('.identity-image-actions button').forEach(button=>button.disabled=!enabled);
     identityEditFields.forEach(field=>{
       if(field.type==='file'||field.tagName==='SELECT'||field.type==='checkbox'||field.type==='radio')field.disabled=!enabled;
       else field.readOnly=!enabled;
