@@ -671,3 +671,17 @@ footer .footer-contact-row:has(#deliveryImage:not([hidden])) #businessPhone:not(
 }
 
 .theme-library-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:6px 0}.theme-library-actions button{min-height:44px}
+
+/* Banner maior acima das ações da vitrine */
+.menu-shell .special-feature,
+.menu-shell .special-feature.monthly-banner{
+  height:190px!important;min-height:0;aspect-ratio:auto;
+  grid-template-columns:minmax(0,1fr) 30%!important;
+}
+.menu-shell .special-feature .special-feature-photo{width:100%;height:100%;object-fit:contain}
+.menu-shell .special-feature .special-feature-copy strong{font-size:clamp(19px,5vw,26px)}
+.menu-shell .monthly-banner-fallback{min-height:140px}
+@media(max-width:600px){
+  .menu-shell .special-feature,.menu-shell .special-feature.monthly-banner{height:155px!important;grid-template-columns:minmax(0,1fr) 29%!important;gap:8px}
+  .menu-shell .special-feature .special-feature-copy strong{font-size:clamp(17px,4.8vw,23px)}
+}
