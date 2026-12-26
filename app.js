@@ -539,7 +539,7 @@
     footerPhone.textContent=formattedPhone;
     footerPhone.hidden=!formattedPhone||visualSettings.footerPhoneEnabled===false;
     const deliveryImage=$('#deliveryImage');
-    if(deliveryImage){const deliverySource=business.deliveryImage||'entrega.png';if(deliverySource.startsWith('drive:'))setDishImage(deliveryImage,deliverySource);else deliveryImage.src=deliverySource;deliveryImage.hidden=business.deliveryImageEnabled!==true||!formattedPhone||visualSettings.footerPhoneEnabled===false;}
+    if(deliveryImage){const deliverySource=business.deliveryImage||'entrega.png';if(deliverySource.startsWith('drive:'))setDishImage(deliveryImage,deliverySource);else deliveryImage.src=deliverySource;deliveryImage.hidden=business.deliveryImageEnabled!==true;}
     renderBusinessHours();
     const now=Date.now();
     // Mostra categorias com itens cadastrados. O Especial do dia precisa
