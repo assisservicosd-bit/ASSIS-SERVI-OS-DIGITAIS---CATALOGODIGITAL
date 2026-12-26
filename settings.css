@@ -669,3 +669,5 @@ footer .footer-contact-row:has(#deliveryImage:not([hidden])) #deliveryImage:not(
 footer .footer-contact-row:has(#deliveryImage:not([hidden])) #businessPhone:not([hidden]){
   font-size:clamp(20px,5.625vw,31.25px);
 }
+
+.theme-library-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:6px 0}.theme-library-actions button{min-height:44px}

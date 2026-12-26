@@ -2316,7 +2316,7 @@
   const themePanel=document.createElement('section');
   themePanel.id='identityThemePanel';themePanel.className='monthly-theme-settings';themePanel.hidden=true;
   themePanel.innerHTML='<h3>Galeria de temas</h3><p>Toque em um card para ver todas as imagens do tema.</p>'+
-    '<button type="button" class="primary-button" id="addDriveTheme">Adicionar ao Google Drive</button>'+
+    '<div class="theme-library-actions"><button type="button" class="primary-button" id="addDriveTheme">Adicionar ao Google Drive</button><button type="button" class="remove-theme-button" id="removeActiveTheme">Remover tema</button></div>'+
     '<input id="themeUploadFiles" type="file" accept="image/png,.png" multiple hidden>'+
     '<small>Selecione os PNGs do mesmo tema. Use os nomes topo.png, banner.png, cartoes.png e cartoesinterno.png.</small>'+
     '<p id="themeLibraryStatus" role="status" aria-live="polite"></p><div id="themeLibraryGrid" class="theme-library-cards"></div>';
@@ -2447,6 +2447,21 @@
     }catch(error){themeStatus(error.message);}
     finally{setThemeLibraryBusy(false);}
   }
+  $('#removeActiveTheme').addEventListener('click',async()=>{
+    if(libraryBusy)return;
+    if(!business.activeTheme){themeStatus('Não há tema ativo na vitrine.');return;}
+    const password=window.prompt('Digite a senha do proprietário para remover o tema da vitrine.');
+    if(password===null)return;
+    if(password!==ownerPassword){themeStatus('Senha incorreta. O tema foi mantido.');return;}
+    setThemeLibraryBusy(true);themeStatus('Removendo tema da vitrine…');
+    try{
+      const next={...business,activeTheme:''};
+      if(!await syncToSheet({action:'saveBusiness',business:next}))throw new Error('Não foi possível confirmar a remoção na planilha.');
+      business=next;localStorage.setItem('saborNordesteBusiness',JSON.stringify(business));render();
+      closeOwnerPanelAfterSave();toast('Tema removido da vitrine. Os PNGs continuam no Drive.');
+    }catch(error){themeStatus(error.message);}
+    finally{setThemeLibraryBusy(false);}
+  });
   $('#addDriveTheme').addEventListener('click',()=>$('#themeUploadFiles').click());
   $('#themeUploadFiles').addEventListener('change',async event=>{
     const input=event.target,files=[...input.files];input.value='';if(!files.length)return;
