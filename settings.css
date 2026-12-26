@@ -311,3 +311,8 @@ footer .footer-contact-row #deliveryImage{animation:footerDeliveryRide 1.4s ease
 .hero:has(.monthly-hero-frame:not([hidden])) .brand{position:relative;z-index:3}
 .hero:has(.monthly-hero-frame:not([hidden])) .owner-button{z-index:4}
 .special-feature.monthly-banner::after{content:"";position:absolute;inset:0;background-image:var(--monthly-banner);background-size:100% 100%;background-repeat:no-repeat;pointer-events:none;z-index:2}
+
+.identity-subtabs{display:flex;gap:6px;margin:12px 0 16px;border-bottom:1px solid var(--line)}
+.identity-subtabs button{padding:9px 14px;border:0;border-bottom:3px solid transparent;background:transparent;color:var(--muted);font:700 13px var(--sans);cursor:pointer}
+.identity-subtabs button[aria-selected="true"]{color:var(--green);border-bottom-color:var(--green)}
+#identityForm[hidden],#identityThemePanel[hidden]{display:none!important}

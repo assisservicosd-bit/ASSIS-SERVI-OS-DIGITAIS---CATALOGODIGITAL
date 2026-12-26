@@ -2219,9 +2219,10 @@
         }).catch(()=>{if(state[slot]===key)state[slot]='';});
     }
   }
-  const themePanel=document.createElement('details');
+  const themePanel=document.createElement('section');
   themePanel.className='monthly-theme-settings';
-  themePanel.innerHTML='<summary>Tema</summary><p>Escolha o mês e envie os PNGs com fundo transparente. O topo emoldura a capa e o banner emoldura o destaque.</p>'+
+  themePanel.id='identityThemePanel';themePanel.hidden=true;
+  themePanel.innerHTML='<p>Escolha o mês e envie os PNGs com fundo transparente. O topo emoldura a capa e o banner emoldura o destaque.</p>'+
     '<label>Mês para editar<select id="themeMonth"></select></label>'+
     '<button type="button" class="text-button" id="loadDecemberTheme">Carregar PNGs de dezembro</button>'+
     '<label>Topo — topo.png<input id="themeTopo" type="file" accept="image/png"></label><img id="themeTopoPreview" class="theme-preview" alt="Prévia do topo" hidden>'+
@@ -2229,6 +2230,18 @@
     '<label>Tema ativo na vitrine<select id="themeActive"><option value="">Sem tema</option></select></label>'+
     '<button type="button" class="primary-button" id="saveMonthlyTheme">Salvar e aplicar tema</button><small id="themeStatus" role="status" aria-live="polite"></small>';
   $('#identityForm').after(themePanel);
+  const identityTabs=document.createElement('div');
+  identityTabs.className='identity-subtabs';identityTabs.setAttribute('role','tablist');identityTabs.setAttribute('aria-label','Identidade');
+  identityTabs.innerHTML='<button type="button" role="tab" id="identityDataTab" aria-controls="identityForm" aria-selected="true">Dados da loja</button><button type="button" role="tab" id="identityThemeTab" aria-controls="identityThemePanel" aria-selected="false">Tema</button>';
+  $('#identityForm').before(identityTabs);
+  function selectIdentitySubtab(theme){
+    $('#identityForm').hidden=theme;themePanel.hidden=!theme;
+    $('#identityDataTab').setAttribute('aria-selected',String(!theme));
+    $('#identityThemeTab').setAttribute('aria-selected',String(theme));
+  }
+  $('#identityDataTab').addEventListener('click',()=>selectIdentitySubtab(false));
+  $('#identityThemeTab').addEventListener('click',()=>selectIdentitySubtab(true));
+  $('.admin-tabs [data-tab="identity"]').addEventListener('click',()=>selectIdentitySubtab(false));
   for(const [value,label] of themeMonths){
     $('#themeMonth').add(new Option(label,value));
     $('#themeActive').add(new Option(label,value));
