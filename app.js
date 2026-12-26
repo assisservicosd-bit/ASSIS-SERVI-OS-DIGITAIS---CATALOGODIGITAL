@@ -2225,8 +2225,7 @@
   themePanel.innerHTML='<p>Escolha o mês e envie os PNGs com fundo transparente. O topo emoldura a capa e o banner emoldura o destaque.</p>'+
     '<label>Mês para editar<select id="themeMonth"></select></label>'+
     '<button type="button" class="text-button" id="loadDecemberTheme">Carregar PNGs de dezembro</button>'+
-    '<label>Topo — topo.png<input id="themeTopo" type="file" accept="image/png"></label><img id="themeTopoPreview" class="theme-preview" alt="Prévia do topo" hidden>'+
-    '<label>Banner — banner.png<input id="themeBanner" type="file" accept="image/png"></label><img id="themeBannerPreview" class="theme-preview" alt="Prévia do banner" hidden>'+
+    ['Topo','Banner'].map(slot=>'<div class="theme-picker"><strong>'+slot+' — '+slot.toLowerCase()+'.png</strong><div class="theme-picker-actions"><button type="button" class="text-button" data-theme-pick="theme'+slot+'">Galeria</button><button type="button" class="text-button" data-theme-pick="theme'+slot+'Files">Arquivos</button></div><input id="theme'+slot+'" type="file" accept="image/*,.png" hidden><input id="theme'+slot+'Files" type="file" hidden><img id="theme'+slot+'Preview" class="theme-preview" alt="Prévia do '+slot.toLowerCase()+'" hidden></div>').join('')+
     '<label>Tema ativo na vitrine<select id="themeActive"><option value="">Sem tema</option></select></label>'+
     '<button type="button" class="primary-button" id="saveMonthlyTheme">Salvar e aplicar tema</button><small id="themeStatus" role="status" aria-live="polite"></small>';
   $('#identityForm').after(themePanel);
@@ -2250,22 +2249,42 @@
   function resetThemeDraft(){
     for(const slot of ['Topo','Banner']){
       delete themeDraft[slot];
-      $('#theme'+slot).value='';
+      $('#theme'+slot).value='';$('#theme'+slot+'Files').value='';
       const preview=$('#theme'+slot+'Preview');preview.hidden=true;preview.removeAttribute('src');
     }
     $('#themeStatus').textContent='';
   }
-  function readThemeFile(file){
-    return new Promise((resolve,reject)=>{
-      if(!file||file.type!=='image/png'||file.size>8*1024*1024){reject(new Error('Escolha um PNG de até 8 MB.'));return;}
-      const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error('Não foi possível ler o PNG.'));reader.readAsDataURL(file);
-    });
+  async function readThemeFile(file){
+    if(!file)throw new Error('Nenhuma imagem selecionada.');
+    const signature=new Uint8Array(await file.slice(0,8).arrayBuffer());
+    const png=[137,80,78,71,13,10,26,10].every((value,index)=>signature[index]===value);
+    if(png&&file.size<=8*1024*1024){
+      return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve('data:image/png;base64,'+String(reader.result).split(',')[1]);reader.onerror=()=>reject(new Error('Não foi possível ler a imagem.'));reader.readAsDataURL(file);});
+    }
+    const url=URL.createObjectURL(file);
+    try{
+      const image=new Image();image.src=url;await image.decode();
+      let scale=Math.min(1,2200/Math.max(image.naturalWidth,image.naturalHeight));
+      for(let attempt=0;attempt<8;attempt++){
+        const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
+        canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
+        const data=canvas.toDataURL('image/png');
+        if(data.length<=12000000)return data;
+        scale*=0.8;
+      }
+      throw new Error('A imagem é grande demais.');
+    }catch(error){throw new Error('Não foi possível abrir esta imagem. Escolha um PNG ou JPG.');}
+    finally{URL.revokeObjectURL(url);}
   }
+  themePanel.querySelectorAll('[data-theme-pick]').forEach(button=>button.addEventListener('click',()=>document.getElementById(button.dataset.themePick).click()));
   for(const slot of ['Topo','Banner']){
-    $('#theme'+slot).addEventListener('change',async event=>{
-      try{const data=await readThemeFile(event.target.files[0]);themeDraft[slot]=data;const p=$('#theme'+slot+'Preview');p.src=data;p.hidden=false;}
-      catch(error){$('#themeStatus').textContent=error.message;event.target.value='';}
-    });
+    for(const suffix of ['','Files']){
+      $('#theme'+slot+suffix).addEventListener('change',async event=>{
+        const input=event.target,file=input.files[0];if(!file)return;
+        try{const data=await readThemeFile(file);themeDraft[slot]=data;const p=$('#theme'+slot+'Preview');p.src=data;p.hidden=false;$('#themeStatus').textContent='Imagem pronta para salvar.';}
+        catch(error){$('#themeStatus').textContent=error.message;input.value='';}
+      });
+    }
   }
   $('#themeMonth').addEventListener('change',resetThemeDraft);
   $('.admin-tabs [data-tab="identity"]').addEventListener('click',()=>{
@@ -2273,15 +2292,23 @@
   });
   $('#loadDecemberTheme').addEventListener('click',async()=>{
     try{
-      const files=await Promise.all(['topo','banner'].map(async slot=>{
-        const response=await fetch('theme-assets/'+slot+'.png');if(!response.ok)throw new Error('PNG de exemplo indisponível.');
-        return readThemeFile(new File([await response.blob()],slot+'.png',{type:'image/png'}));
-      }));
+      const files=['topo','banner'].map(slot=>window.monthlyThemeExamples?.[slot]);
+      if(files.some(file=>!file))throw new Error('Os exemplos de dezembro não foram publicados. Publique theme-examples.js junto com o site.');
       resetThemeDraft();$('#themeMonth').value='dezembro';$('#themeActive').value='dezembro';
       ['Topo','Banner'].forEach((slot,index)=>{themeDraft[slot]=files[index];const p=$('#theme'+slot+'Preview');p.src=files[index];p.hidden=false;});
       $('#themeStatus').textContent='PNGs de dezembro prontos. Salve para enviar ao Drive.';
     }catch(error){$('#themeStatus').textContent=error.message;}
   });
+  async function checkThemeConnection(){
+    if(!API_URL)throw new Error('O endereço do Apps Script não está configurado.');
+    if(navigator.onLine===false)throw new Error('Sem conexão com a internet. Conecte-se e tente salvar novamente.');
+    let response;
+    try{response=await fetch(API_URL,{cache:'no-store'});}
+    catch(error){throw new Error('Não foi possível conectar ao Apps Script. Confira a conexão e se a implantação do aplicativo da Web está acessível.');}
+    let data;
+    try{data=await response.json();}catch(error){throw new Error('O endereço do Apps Script não retornou os dados da vitrine. Confira a URL da implantação.');}
+    if(!response.ok||data.monthlyThemes!=='v1')throw new Error('Atualize a implantação do Apps Script com o script.txt desta versão.');
+  }
   async function uploadThemePng(month,slot,image){
     const revision=Date.now()+'_'+Math.random().toString(36).slice(2);
     await fetch(API_URL,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'saveThemeImage',revision,month,slot,image})});
@@ -2298,6 +2325,7 @@
     const button=$('#saveMonthlyTheme'),status=$('#themeStatus'),month=$('#themeMonth').value,active=$('#themeActive').value;
     button.disabled=true;status.textContent='Salvando tema no Drive…';
     try{
+      await checkThemeConnection();
       const versions=structuredClone(business.themeVersions||{});
       versions[month]=versions[month]||{};
       for(const slot of ['Topo','Banner']){
@@ -2310,7 +2338,7 @@
       if(!await syncToSheet({action:'saveBusiness',business:next}))throw new Error('Não foi possível confirmar a configuração do tema.');
       business=next;localStorage.setItem('saborNordesteBusiness',JSON.stringify(business));render();
       resetThemeDraft();status.textContent='Tema salvo e aplicado.';
-    }catch(error){status.textContent=error.message;}
+    }catch(error){status.textContent=error instanceof TypeError?'A conexão falhou durante o envio. Confira a internet e a implantação do Apps Script e tente novamente.':error.message;}
     finally{button.disabled=false;}
   });
 

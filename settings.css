@@ -316,3 +316,5 @@ footer .footer-contact-row #deliveryImage{animation:footerDeliveryRide 1.4s ease
 .identity-subtabs button{padding:9px 14px;border:0;border-bottom:3px solid transparent;background:transparent;color:var(--muted);font:700 13px var(--sans);cursor:pointer}
 .identity-subtabs button[aria-selected="true"]{color:var(--green);border-bottom-color:var(--green)}
 #identityForm[hidden],#identityThemePanel[hidden]{display:none!important}
+
+.theme-picker{margin:14px 0}.theme-picker-actions{display:flex;gap:8px;margin-top:7px}.theme-picker-actions button{padding:9px 13px;border:1px solid var(--line);border-radius:7px;min-height:42px}.theme-picker input[hidden]{display:none}

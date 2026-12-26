@@ -580,7 +580,7 @@ function doGet(e) {
 
   if (!dishRaw && !configRaw) {
     return ContentService.createTextOutput(
-      JSON.stringify({ initialized: false, imageStorage: 'drive-v1', driveAccounts: 'v1', whatsappCover: 'v1', githubCoverConfigured: githubCoverConfigured() })
+      JSON.stringify({ initialized: false, imageStorage: 'drive-v1', driveAccounts: 'v1', monthlyThemes: 'v1', whatsappCover: 'v1', githubCoverConfigured: githubCoverConfigured() })
     ).setMimeType(ContentService.MimeType.JSON);
   }
 
@@ -588,6 +588,7 @@ function doGet(e) {
     initialized: true,
     imageStorage: 'drive-v1',
     driveAccounts: 'v1',
+    monthlyThemes: 'v1',
     whatsappCover: 'v1',
     githubCoverConfigured: githubCoverConfigured(),
     dishes: dishRaw ? JSON.parse(dishRaw) : null,
