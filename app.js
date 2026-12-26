@@ -558,7 +558,7 @@
     if(!mapUrl)mapUrl=business.address?.trim()?'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(business.address.trim()):'';
     if(!mapUrl){try{const url=new URL(business.mapsUrl||'');if(['https:','http:'].includes(url.protocol))mapUrl=url.href;}catch{}}
     if(!mapUrl&&hasCoords)mapUrl='https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(lat+','+lng);
-    mapLink.hidden=false;
+    mapLink.hidden=true;
     mapLink.href=mapUrl||'https://www.google.com/maps';
     const mapImage=business.mapImage||'mapa.png';
     if(mapImage.startsWith('drive:'))setDishImage($('#footerMapImage'),mapImage);else $('#footerMapImage').src=mapImage;
@@ -2518,6 +2518,15 @@
   }
   $('.admin-tabs [data-tab="identity"]').addEventListener('click',fillIdentityImages);
   function renderIdentityImages(address,phone,formattedPhone){
+    let addressLink=$('#footerAddressMapLink');
+    if(!addressLink){
+      addressLink=document.createElement('a');addressLink.id='footerAddressMapLink';
+      addressLink.className='footer-address-map-link';addressLink.target='_blank';addressLink.rel='noopener noreferrer';
+      address.before(addressLink);addressLink.append(address);
+    }
+    addressLink.href=$('#footerMapLink').href;
+    addressLink.setAttribute('aria-label','Abrir endereço no Google Maps');
+    addressLink.hidden=visualSettings.footerAddressEnabled===false||!(business.addressImage||business.address);
     for(const [kind,anchor,enabled,description] of [
       ['address',address,visualSettings.footerAddressEnabled!==false,business.address||'Endereço da loja'],
       ['phone',phone,visualSettings.footerPhoneEnabled!==false,formattedPhone||'Telefone da loja']
@@ -2532,6 +2541,10 @@
     }
   }
 
+  const retiredMapControls=document.createElement('div');retiredMapControls.hidden=true;retiredMapControls.className='retired-map-controls';
+  const mapControls=[$('#editMapLatitude').closest('.map-coordinate-grid'),$('#captureMapCoordinates'),checkMapPoint,useAddressButton,$('#mapCoordinateStatus'),$('#editMapImage').closest('label'),$('#resetMapImage')];
+  mapControls.forEach(control=>{if(control)retiredMapControls.append(control);});
+  $('#identityForm').append(retiredMapControls);
   const identityEditFields=[...$('#identityForm').querySelectorAll('input:not([type="hidden"]),select,textarea')];
   const editShareTextField=$('#editShareText');
   const editShareTextToggle=$('#editShareTextToggle');

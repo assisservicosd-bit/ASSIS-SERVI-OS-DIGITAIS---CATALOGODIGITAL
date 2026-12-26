@@ -600,3 +600,60 @@ footer .footer-contact-row #deliveryImage{animation:footerDeliveryRide 1.4s ease
 
 .identity-image-control input[hidden]{display:none!important}
 .footer-identity-image{min-width:0}
+
+/* Endereço e telefone em destaque */
+footer .footer-address-row:has(#footerIdentityImage-address:not([hidden])){flex-wrap:wrap;align-items:center}
+footer #footerIdentityImage-address{
+  width:min(100%,420px);max-width:100%;height:auto;max-height:165px;object-fit:contain;
+  flex:1 1 220px;
+}
+footer .footer-contact-row #footerIdentityImage-phone{
+  width:min(100%,360px);max-width:100%;height:auto;max-height:125px;object-fit:contain;
+}
+@media(max-width:600px){
+  footer #footerIdentityImage-address{width:min(100%,340px);max-height:140px}
+  footer .footer-contact-row #footerIdentityImage-phone{width:min(100%,320px);max-height:110px}
+}
+
+/* Endereço ocupa a largura do rodapé */
+footer .footer-address-row:has(#footerIdentityImage-address:not([hidden])){
+  display:flex;flex-wrap:wrap;align-items:center;gap:8px;
+}
+footer .footer-address-row #footerIdentityImage-address:not([hidden]){
+  display:block;flex:0 0 100%;width:100%;max-width:100%;
+  height:auto;max-height:none;object-fit:contain;margin:0;
+}
+
+.retired-map-controls[hidden],.footer-address-map-link[hidden],#footerMapLink[hidden]{display:none!important}
+footer .footer-address-row .footer-address-map-link{display:block;width:100%;text-decoration:none;color:inherit}
+footer .footer-address-map-link #footerIdentityImage-address{display:block;width:100%;max-width:100%;height:auto;max-height:none;margin:0;object-fit:contain}
+footer .footer-address-map-link:focus-visible{outline:2px solid var(--green);outline-offset:3px}
+
+/* Telefone em destaque junto à entrega */
+footer .footer-contact-row{
+  display:flex;align-items:center;justify-content:flex-start;flex-wrap:nowrap;gap:8px;
+}
+footer .footer-contact-row #businessPhone:not([hidden]){
+  flex:1;min-width:0;margin:0;padding:4px 0;font-size:clamp(23px,6.5vw,36px);line-height:1.12;
+}
+footer .footer-contact-row #footerIdentityImage-phone:not([hidden]){
+  display:block;flex:1 1 0;min-width:0;width:100%;max-width:none;height:auto;max-height:none;object-fit:contain;margin:0;
+}
+footer .footer-contact-row #deliveryImage:not([hidden]){
+  flex:0 0 auto;width:clamp(64px,22vw,110px);max-width:25%;height:auto;max-height:none;margin:0;object-fit:contain;
+}
+
+/* Telefone e entrega dividem a área igualmente */
+footer .footer-contact-row:has(#deliveryImage:not([hidden])):has(#businessPhone:not([hidden]),#footerIdentityImage-phone:not([hidden])){
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;gap:8px;
+  width:100%;max-width:360px;margin:10px auto 0;
+}
+footer .footer-contact-row:has(#deliveryImage:not([hidden])) #footerIdentityImage-phone:not([hidden]),
+footer .footer-contact-row:has(#deliveryImage:not([hidden])) #deliveryImage:not([hidden]){
+  display:block;width:100%;max-width:100%;height:clamp(60px,18vw,100px);max-height:none;
+  object-fit:contain;margin:0;min-width:0;
+}
+footer .footer-contact-row:has(#deliveryImage:not([hidden])) #businessPhone:not([hidden]){
+  width:100%;margin:0;padding:4px 0;text-align:center;
+  font-size:clamp(16px,4.5vw,25px);line-height:1.2;
+}
