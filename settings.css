@@ -486,3 +486,14 @@ footer .footer-contact-row #deliveryImage{animation:footerDeliveryRide 1.4s ease
 #foodDialog.monthly-detail-theme::after{background-size:100% 100%}
 
 .theme-back-button{min-height:44px;padding:10px 15px;border:1px solid var(--line);border-radius:9px;background:var(--paper);color:var(--green);font:700 14px var(--sans);cursor:pointer}
+
+/* Prévias compactas no celular */
+@media(max-width:600px){
+  .theme-library-cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .theme-library-group{padding:6px}
+  .theme-library-group .theme-library-card img{height:72px;object-fit:contain}
+  .theme-library-group:has(.theme-group-details:not([hidden])) .theme-library-card img{height:90px}
+  .theme-group-details .theme-library-preview{gap:6px;margin:8px 0}
+  .theme-group-details .theme-library-preview img{height:72px;object-fit:contain}
+  .theme-group-details .theme-library-preview figure{padding:4px}
+}
