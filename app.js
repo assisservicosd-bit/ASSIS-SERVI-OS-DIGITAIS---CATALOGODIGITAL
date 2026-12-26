@@ -538,6 +538,16 @@
     const formattedPhone=phoneDigits.length===11?`(${phoneDigits.slice(0,2)}) ${phoneDigits.slice(2,7)}-${phoneDigits.slice(7)}`:phoneDigits.length===10?`(${phoneDigits.slice(0,2)}) ${phoneDigits.slice(2,6)}-${phoneDigits.slice(6)}`:'';
     footerPhone.textContent=formattedPhone;
     footerPhone.hidden=!formattedPhone||visualSettings.footerPhoneEnabled===false;
+    const mapLink=$('#footerMapLink');
+    const lat=business.mapLatitude, lng=business.mapLongitude;
+    const hasCoords=lat!==undefined&&lat!==null&&lat!==''&&lng!==undefined&&lng!==null&&lng!==''&&Number.isFinite(Number(lat))&&Number.isFinite(Number(lng))&&Math.abs(Number(lat))<=90&&Math.abs(Number(lng))<=180;
+    let mapUrl=hasCoords?'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(lat+','+lng):'';
+    if(!mapUrl){try{const url=new URL(business.mapsUrl||'');if(['https:','http:'].includes(url.protocol))mapUrl=url.href;}catch{}}
+    if(!mapUrl&&business.address)mapUrl='https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(business.address);
+    mapLink.hidden=false;
+    mapLink.href=mapUrl||'https://www.google.com/maps';
+    const mapImage=business.mapImage||'mapa.png';
+    if(mapImage.startsWith('drive:'))setDishImage($('#footerMapImage'),mapImage);else $('#footerMapImage').src=mapImage;
     const deliveryImage=$('#deliveryImage');
     if(deliveryImage){const deliverySource=business.deliveryImage||'entrega.png';if(deliverySource.startsWith('drive:'))setDishImage(deliveryImage,deliverySource);else deliveryImage.src=deliverySource;deliveryImage.hidden=business.deliveryImageEnabled!==true;}
     renderBusinessHours();
@@ -552,7 +562,7 @@
     if(!categories.includes(category)) category='Todos';
     $('#categories').innerHTML=categories.map(item=>`<button class="category-chip ${item===category?'active':''}" data-category="${esc(item)}">${esc(item)}</button>`).join('');
     const query=searchTerm.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR');
-    const filtered=dishes.filter(dish=>!dish.hidden&&isDishAvailable(dish,now)&&visibleCategories.some(name=>normalizeCategory(name)===normalizeCategory(dish.category))&&(category==='Todos'||normalizeCategory(dish.category)===normalizeCategory(category))&&(!query||[dish.name,dish.category,dish.description,dish.ingredients].some(value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR').includes(query)))).sort((a,b)=>Number(isSpecialCategory(b.category))-Number(isSpecialCategory(a.category))||compareDishNames(a,b));
+    const filtered=dishes.filter(dish=>!dish.hidden&&isDishAvailable(dish,now)&&visibleCategories.some(name=>normalizeCategory(name)===normalizeCategory(dish.category))&&(category==='Todos'||normalizeCategory(dish.category)===normalizeCategory(category))&&(!query||[dish.name,dish.category,dish.description,dish.ingredients,dish.code].some(value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR').includes(query)))).sort((a,b)=>Number(isSpecialCategory(b.category))-Number(isSpecialCategory(a.category))||compareDishNames(a,b));
     const bannerItems=dishes.filter(dish=>!dish.hidden&&dish.featured&&isDishAvailable(dish,now)).sort(compareDishNames);
     const bannerRow=$('#specialFeatureRow');
     bannerRow.hidden=!bannerItems.length;
@@ -889,11 +899,9 @@
   dishFormView.append($('#dishForm'));
   dishProductsView.append($('#adminList'));
   dishPanel.replaceChildren(dishAdminTabs,dishFormView,dishProductsView,dishAffiliatesView);
-  let catalogListUnlocked=false,affiliateListUnlocked=false;
   function setDishAdminView(view){
     const showProducts=view==='products';
     const showAffiliates=view==='affiliates';
-    catalogListUnlocked=false;affiliateListUnlocked=false;
     dishFormView.hidden=showProducts||showAffiliates;
     dishProductsView.hidden=!showProducts||showAffiliates;
     dishAffiliatesView.hidden=!showAffiliates;
@@ -909,7 +917,7 @@
   dishAdminTabs.setAttribute('role','tablist');
   dishAdminTabs.querySelectorAll('[data-dish-view]').forEach(button=>{button.setAttribute('role','tab');button.setAttribute('aria-selected',String(button.dataset.dishView==='form'));button.addEventListener('click',()=>setDishAdminView(button.dataset.dishView));});
   adminSearchBox.className='admin-search-box';
-  adminSearchBox.innerHTML='<div class="admin-list-heading"><h3>Produtos cadastrados</h3><button id="toggleCatalogUnlock" class="list-unlock-button" type="button" aria-pressed="false">Desproteger alterações</button></div><label for="adminDishSearch">Buscar produto</label><div class="admin-voice-field"><input id="adminDishSearch" type="search" placeholder="Nome, categoria ou código" autocomplete="off"><button id="adminVoiceSearch" class="admin-voice-button" type="button" aria-label="Buscar produto por voz" title="Buscar por voz"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8"></path></svg></button></div><small id="adminSearchCount" aria-live="polite"></small><small id="adminVoiceStatus" aria-live="polite" hidden></small>';
+  adminSearchBox.innerHTML='<h3>Produtos cadastrados</h3><label for="adminDishSearch">Buscar produto</label><div class="admin-voice-field"><input id="adminDishSearch" type="search" placeholder="Nome, categoria ou código" autocomplete="off"><button id="adminVoiceSearch" class="admin-voice-button" type="button" aria-label="Buscar produto por voz" title="Buscar por voz"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8"></path></svg></button></div><small id="adminSearchCount" aria-live="polite"></small><small id="adminVoiceStatus" aria-live="polite" hidden></small>';
   $('#adminList').before(adminSearchBox);
   const normalizeAdminSearch=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR').trim();
   function productCodePrefix(category){
@@ -945,24 +953,20 @@
     const query=normalizeAdminSearch($('#adminDishSearch').value);
     const matches=dishes.filter(dish=>normalizeAdminSearch(`${dish.name} ${dish.category} ${dish.code||''}`).includes(query)).sort(compareDishNames);
     $('#adminSearchCount').textContent=`${matches.length} de ${dishes.length} produtos`;
-    $('#toggleCatalogUnlock').textContent=catalogListUnlocked?'Bloquear alterações':'Desproteger alterações';$('#toggleCatalogUnlock').setAttribute('aria-pressed',String(catalogListUnlocked));
-    $('#adminList').innerHTML=matches.length?matches.map(dish=>`<div class="admin-row"><img class="admin-thumb" ${dishImageAttributes(dish.image)} alt=""><div class="admin-row-copy"><b>${esc(dish.name)}</b><small>${money(dish.price)} · ${esc(dish.category)}${dish.code?` · Código ${esc(dish.code)}`:''}${dish.outOfStock?' · Em falta':''}${dish.hidden?' · Oculto':''}</small></div><div class="admin-actions"><button data-stock="${esc(dish.id)}" ${catalogListUnlocked?'':'disabled'}>${dish.outOfStock?'Marcar disponível':'Marcar em falta'}</button><button data-edit="${esc(dish.id)}" ${catalogListUnlocked?'':'disabled'}>Editar</button><button class="delete" data-delete="${esc(dish.id)}" ${catalogListUnlocked?'':'disabled'}>Excluir</button></div></div>`).join(''): `<div class="empty-state">${dishes.length?'Nenhum produto encontrado.':'Sua vitrine está vazia. Cadastre o primeiro produto acima.'}</div>`;
+    $('#adminList').innerHTML=matches.length?matches.map(dish=>`<div class="admin-row"><img class="admin-thumb" ${dishImageAttributes(dish.image)} alt=""><div class="admin-row-copy"><b>${esc(dish.name)}</b><small>${money(dish.price)} · ${esc(dish.category)}${dish.code?` · Código ${esc(dish.code)}`:''}${dish.outOfStock?' · Em falta':''}${dish.hidden?' · Oculto':''}</small></div><div class="admin-actions"><button data-stock="${esc(dish.id)}">${dish.outOfStock?'Marcar disponível':'Marcar em falta'}</button><button data-edit="${esc(dish.id)}">Editar</button><button class="delete" data-delete="${esc(dish.id)}">Excluir</button></div></div>`).join(''): `<div class="empty-state">${dishes.length?'Nenhum produto encontrado.':'Sua vitrine está vazia. Cadastre o primeiro produto acima.'}</div>`;
   }
   function renderAffiliateAdmin(){
     const affiliates=dishes.filter(dish=>isAffiliateCategory(dish.category)).sort(compareDishNames);
     const query=normalizeAdminSearch($('#affiliateSearch').value);
     const matches=affiliates.filter(dish=>normalizeAdminSearch(`${dish.name} ${dish.affiliateUrl||''} ${dish.code||''}`).includes(query));
     $('#affiliateSearchCount').textContent=`${matches.length} de ${affiliates.length} afiliados`;
-    $('#toggleAffiliateUnlock').textContent=affiliateListUnlocked?'Bloquear alterações':'Desproteger alterações';$('#toggleAffiliateUnlock').setAttribute('aria-pressed',String(affiliateListUnlocked));
-    $('#affiliateAdminList').innerHTML=matches.length?matches.map(dish=>`<div class="admin-row affiliate-admin-row"><img class="admin-thumb" ${dishImageAttributes(dish.image)} alt=""><div class="admin-row-copy"><b>${esc(dish.name)}</b><small>${money(dish.price)} · Código ${esc(dish.code||'')}${dish.hidden?' · Oculto':''}</small><a class="affiliate-link-preview" href="${esc(dish.affiliateUrl||'#')}" target="_blank" rel="noopener">${esc(dish.affiliateUrl||'Link não informado')}</a></div><div class="admin-actions"><button type="button" data-copy-affiliate="${esc(dish.id)}" ${dish.affiliateUrl?'':'disabled'}>Copiar link</button><button type="button" data-edit-affiliate="${esc(dish.id)}" ${affiliateListUnlocked?'':'disabled'}>Editar</button></div></div>`).join(''):`<div class="empty-state">${affiliates.length?'Nenhum afiliado encontrado.':'Nenhum afiliado cadastrado. Cadastre um produto e escolha a categoria Afiliado para ele aparecer aqui.'}</div>`;
+    $('#affiliateAdminList').innerHTML=matches.length?matches.map(dish=>`<div class="admin-row affiliate-admin-row"><img class="admin-thumb" ${dishImageAttributes(dish.image)} alt=""><div class="admin-row-copy"><b>${esc(dish.name)}</b><small>${money(dish.price)} · Código ${esc(dish.code||'')}${dish.hidden?' · Oculto':''}</small><a class="affiliate-link-preview" href="${esc(dish.affiliateUrl||'#')}" target="_blank" rel="noopener">${esc(dish.affiliateUrl||'Link não informado')}</a></div><div class="admin-actions"><button type="button" data-copy-affiliate="${esc(dish.id)}" ${dish.affiliateUrl?'':'disabled'}>Copiar link</button><button type="button" data-edit-affiliate="${esc(dish.id)}">Editar</button></div></div>`).join(''):`<div class="empty-state">${affiliates.length?'Nenhum afiliado encontrado.':'Nenhum afiliado cadastrado. Cadastre um produto e escolha a categoria Afiliado para ele aparecer aqui.'}</div>`;
   }
-  $('#toggleCatalogUnlock').addEventListener('click',()=>{catalogListUnlocked=!catalogListUnlocked;renderAdmin();});
-  $('#toggleAffiliateUnlock').addEventListener('click',()=>{affiliateListUnlocked=!affiliateListUnlocked;renderAffiliateAdmin();});
   $('#affiliateSearch').addEventListener('input',renderAffiliateAdmin);
   $('#affiliateAdminList').addEventListener('click',async event=>{
     const copy=event.target.closest('[data-copy-affiliate]'),edit=event.target.closest('[data-edit-affiliate]');
     if(copy){const dish=dishes.find(item=>item.id===copy.dataset.copyAffiliate);if(!dish?.affiliateUrl)return;try{await navigator.clipboard.writeText(dish.affiliateUrl);toast('Link copiado!');}catch(error){const field=document.createElement('textarea');field.value=dish.affiliateUrl;field.style.position='fixed';field.style.opacity='0';document.body.append(field);field.select();const copied=document.execCommand('copy');field.remove();toast(copied?'Link copiado!':'Não foi possível copiar o link.');}return;}
-    if(edit&&affiliateListUnlocked)openDishEditor(edit.dataset.editAffiliate);
+    if(edit)openDishEditor(edit.dataset.editAffiliate);
   });
   $('#adminDishSearch').addEventListener('input',renderAdmin);
   const adminVoiceButton=$('#adminVoiceSearch');
@@ -981,12 +985,15 @@
   function openAdmin(){renderAdmin();$('#adminDialog').showModal();void migrateLegacyCatalogPhotos();}
   const adminDialog = $('#adminDialog');
   const dishFormNode=$('#dishForm'),dishFormHome=document.createElement('div');dishFormHome.className='dish-form-home';dishFormNode.before(dishFormHome);
-  const dishEditDialog=document.createElement('dialog');dishEditDialog.id='dishEditDialog';dishEditDialog.className='dialog dish-edit-dialog';dishEditDialog.innerHTML='<button type="button" class="close-button" data-close-dish-editor aria-label="Fechar">×</button><div class="dialog-body"><span class="eyebrow dark">PRODUTOS CADASTRADOS</span><h2>Editar produto ou serviço</h2></div>';
+  const dishEditDialog=document.createElement('dialog');dishEditDialog.id='dishEditDialog';dishEditDialog.className='dialog dish-edit-dialog';dishEditDialog.innerHTML='<button type="button" class="close-button" data-close-dish-editor aria-label="Fechar">×</button><div class="dialog-body"><span class="eyebrow dark">PRODUTOS CADASTRADOS</span><h2>Editar produto ou serviço</h2><p id="dishEditLockHint" class="dish-edit-lock-hint">Os campos estão protegidos contra alterações acidentais.</p><button id="unlockDishEdit" class="list-unlock-button" type="button" aria-pressed="false">Desproteger alterações</button></div>';
   const dishEditBody=dishEditDialog.querySelector('.dialog-body');adminDialog.append(dishEditDialog);
-  function openDishEditor(id){dishEditBody.append(dishFormNode);editDish(id);dishEditDialog.showModal();setTimeout(()=>$('#dishName').focus(),50);}
+  let dishEditorUnlocked=false;
+  function setDishEditorUnlocked(enabled){dishEditorUnlocked=enabled;dishFormNode.inert=!enabled;$('#unlockDishEdit').textContent=enabled?'Bloquear alterações':'Desproteger alterações';$('#unlockDishEdit').setAttribute('aria-pressed',String(enabled));$('#dishEditLockHint').textContent=enabled?'Edição liberada para este item.':'Os campos estão protegidos contra alterações acidentais.';}
+  function openDishEditor(id){dishEditBody.append(dishFormNode);editDish(id);setDishEditorUnlocked(false);dishEditDialog.showModal();}
   function restoreDishForm(){if(dishFormNode.parentElement!==dishFormHome.parentElement)dishFormHome.after(dishFormNode);}
   dishEditDialog.querySelector('[data-close-dish-editor]').addEventListener('click',()=>dishEditDialog.close());
-  dishEditDialog.addEventListener('close',()=>{restoreDishForm();if($('#dishId').value)resetDishForm();});
+  $('#unlockDishEdit').addEventListener('click',()=>{setDishEditorUnlocked(!dishEditorUnlocked);if(dishEditorUnlocked)setTimeout(()=>$('#dishName').focus(),0);});
+  dishEditDialog.addEventListener('close',()=>{restoreDishForm();dishFormNode.inert=false;dishEditorUnlocked=false;if($('#dishId').value)resetDishForm();});
   const closeOwnerPanelAfterSave=()=>{if(adminDialog.open)adminDialog.close();};
   const adminBackToTop=document.createElement('button');
   adminBackToTop.type='button';
@@ -1111,7 +1118,7 @@
   function setSplitDateTime(prefix,value){const [date='',time='']=String(value||'').split('T');$(`#${prefix}Date`).value=date;$(`#${prefix}Time`).value=time.slice(0,5);}
   function getSplitDateTime(prefix){const date=$(`#${prefix}Date`).value;const time=$(`#${prefix}Time`).value;return date&&time?`${date}T${time}`:'';}
   function updateAffiliateField(){const category=$('#dishCategory').value;const existing=dishes.find(item=>item.id===$('#dishId').value);$('#dishCode').value=existing?.code||(category?generateDishCode(category):'');const active=isAffiliateCategory(category);$('#affiliateUrlField').hidden=!active;$('#dishAffiliateUrl').required=active;$('#dishAffiliateUrl').disabled=!active;const special=category==='Especial do dia';$('#dishIngredients').required=false;$('#dishSpecialSchedule').hidden=!special;['dishSpecialStartDate','dishSpecialStartTime','dishSpecialEndDate','dishSpecialEndTime'].forEach(id=>{if(document.getElementById(id)){$(`#${id}`).required=false;$(`#${id}`).disabled=!special;}});if(special){const schedule=existing?.specialSchedule||categorySchedules['Especial do dia']||{};setSplitDateTime('dishSpecialStart',schedule.start);setSplitDateTime('dishSpecialEnd',schedule.end);}else{setSplitDateTime('dishSpecialStart','');setSplitDateTime('dishSpecialEnd','');}}
-  function editDish(id){const dish=dishes.find(item=>item.id===id);if(!dish)return;selectedDishPhotos=[];removedDishPhotoIndexes=new Set();$('#dishGalleryInput').value='';$('#dishCameraInput').value='';if(![...$('#dishCategory').options].some(option=>option.value===dish.category))$('#dishCategory').add(new Option(dish.category,dish.category));$('#dishId').value=id;$('#dishName').value=dish.name;$('#dishPrice').value=dish.price;$('#dishCategory').value=dish.category;$('#dishFeatured').checked=Boolean(dish.featured);$('#dishHidden').checked=Boolean(dish.hidden);$('#dishAffiliateUrl').value=dish.affiliateUrl||'';updateAffiliateField();$('#dishDescription').value=dish.description||'';$('#dishIngredients').value=dish.ingredients;renderDishPhotoPreview();$('#saveDish').innerHTML='Salvar alterações <span>✓</span>';$('#cancelEdit').hidden=false;$('#dishName').focus();}
+  function editDish(id){const dish=dishes.find(item=>item.id===id);if(!dish)return;selectedDishPhotos=[];removedDishPhotoIndexes=new Set();$('#dishGalleryInput').value='';$('#dishCameraInput').value='';if(![...$('#dishCategory').options].some(option=>option.value===dish.category))$('#dishCategory').add(new Option(dish.category,dish.category));$('#dishId').value=id;$('#dishName').value=dish.name;$('#dishPrice').value=dish.price;$('#dishCategory').value=dish.category;$('#dishFeatured').checked=Boolean(dish.featured);$('#dishHidden').checked=Boolean(dish.hidden);$('#dishAffiliateUrl').value=dish.affiliateUrl||'';updateAffiliateField();$('#dishDescription').value=dish.description||'';$('#dishIngredients').value=dish.ingredients;renderDishPhotoPreview();$('#saveDish').innerHTML='Salvar alterações <span>✓</span>';$('#cancelEdit').hidden=false;}
   function renderDishPhotoPreview(){const holder=$('#dishPhotoPreview');holder.replaceChildren();const existing=dishes.find(dish=>dish.id===$('#dishId').value);const current=existing?dishImages(existing):[];const photos=[...current.map((src,index)=>({src,kind:'existing',index})),...selectedDishPhotos.map((file,index)=>({src:URL.createObjectURL(file),kind:'new',index}))];if(!photos.length)return;const title=document.createElement('small');title.textContent=`${photos.length} de 5 fotos`;holder.append(title);for(const photo of photos){if(photo.kind==='existing'&&removedDishPhotoIndexes.has(photo.index))continue;const item=document.createElement('span');item.className='dish-photo-item';const img=document.createElement('img');if(photo.kind==='new'){img.onload=img.onerror=()=>URL.revokeObjectURL(photo.src);}setDishImage(img,photo.src);img.alt='Prévia da foto do produto';const remove=document.createElement('button');remove.type='button';remove.className='dish-photo-remove';remove.dataset.removePhoto=photo.kind;remove.dataset.photoIndex=photo.index;remove.setAttribute('aria-label','Remover esta foto');remove.title='Remover esta foto';remove.textContent='×';item.append(img,remove);holder.append(item);}}
   $('#dishPhotoPreview').addEventListener('click',event=>{const button=event.target.closest('[data-remove-photo]');if(!button)return;const index=Number(button.dataset.photoIndex);if(button.dataset.removePhoto==='existing')removedDishPhotoIndexes.add(index);else selectedDishPhotos.splice(index,1);renderDishPhotoPreview();});
   function addDishPhotoFiles(input){const files=[...input.files];input.value='';if(!files.length)return;const existing=dishes.find(dish=>dish.id===$('#dishId').value);const current=existing?dishImages(existing):[];const remaining=current.filter((_,index)=>!removedDishPhotoIndexes.has(index)).length;if(files.length+selectedDishPhotos.length+remaining>5){toast(`Este produto aceita até 5 fotos. Você ainda pode adicionar ${Math.max(0,5-remaining-selectedDishPhotos.length)} foto(s).`);return;}selectedDishPhotos.push(...files);renderDishPhotoPreview();}
@@ -1258,6 +1265,37 @@
   $('#editHeroImage').closest('label').after(heroPositionControl);
   let heroImageDraft='';
   let deliveryImageDraft='';
+  let mapImageDraft='';
+  function fillMapSettings(){
+    $('#editMapLatitude').value=business.mapLatitude??'';
+    $('#editMapLongitude').value=business.mapLongitude??'';
+    mapImageDraft='';
+    $('#editMapImage').value='';
+    const source=business.mapImage||'mapa.png';
+    if(source.startsWith('drive:'))setDishImage($('#editMapImagePreview'),source);else $('#editMapImagePreview').src=source;
+    $('#mapCoordinateStatus').textContent='Salve as configurações para fixar estas coordenadas no mapa.';
+  }
+  $('.admin-tabs [data-tab="identity"]').addEventListener('click',fillMapSettings);
+  $('#captureMapCoordinates').addEventListener('click',()=>{
+    const button=$('#captureMapCoordinates'), status=$('#mapCoordinateStatus');
+    if(!navigator.geolocation){status.textContent='Geolocalização indisponível neste navegador.';return;}
+    button.disabled=true;status.textContent='Capturando localização…';
+    navigator.geolocation.getCurrentPosition(position=>{
+      $('#editMapLatitude').value=position.coords.latitude.toFixed(6);
+      $('#editMapLongitude').value=position.coords.longitude.toFixed(6);
+      status.textContent='Coordenadas capturadas. Salve para fixar a localização.';
+      button.disabled=false;
+    },error=>{
+      status.textContent=error.code===1?'Permita o acesso à localização no navegador.':'Não foi possível capturar a localização. Tente novamente.';
+      button.disabled=false;
+    },{enableHighAccuracy:true,timeout:15000,maximumAge:0});
+  });
+  $('#editMapImage').addEventListener('change',async event=>{
+    const file=event.target.files[0];if(!file)return;
+    try{mapImageDraft=await compactDeliveryImage(file);$('#editMapImagePreview').src=mapImageDraft;}
+    catch{toast('Não foi possível abrir a imagem do mapa.');event.target.value='';}
+  });
+  $('#resetMapImage').addEventListener('click',()=>{mapImageDraft='mapa.png';$('#editMapImage').value='';$('#editMapImagePreview').src='mapa.png';});
   let heroImageEditPending=false;
   const heroEditPreview=document.createElement('div');
   heroEditPreview.className='hero-edit-preview wide';
@@ -1981,7 +2019,7 @@
   $('#categoryForm').addEventListener('submit',async event=>{event.preventDefault();const input=$('#newCategory');const name=input.value.trim();if(!name)return;if(customCategories.some(item=>item.toLocaleLowerCase('pt-BR')===name.toLocaleLowerCase('pt-BR'))){toast('Essa categoria já existe.');return;}customCategories.push(name);localStorage.setItem('saborNordesteCategoriesV2',JSON.stringify(customCategories));business={...business,categories:customCategories};$('#dishCategory').add(new Option(name,name));renderCategoryManager();render();input.value='';await syncToSheet({action:'saveBusiness',business});closeOwnerPanelAfterSave();});
   $('#categoryManager').addEventListener('click',async event=>{const button=event.target.closest('[data-remove-category]');if(!button)return;const name=button.dataset.removeCategory;if(fixedCategories.includes(name)){toast('Essa categoria é fixa.');return;}const password=window.prompt(`Digite a senha da área restrita para remover a categoria “${name}”.`);if(password===null)return;if(password!==ownerPassword){toast('Senha incorreta. A categoria não foi removida.');return;}if(dishes.some(item=>item.category===name)){toast('Mova os produtos desta categoria antes de excluí-la.');return;}customCategories=customCategories.filter(item=>item!==name);localStorage.setItem('saborNordesteCategoriesV2',JSON.stringify(customCategories));business={...business,categories:customCategories};$('#dishCategory').querySelector(`option[value="${CSS.escape(name)}"]`)?.remove();renderCategoryManager();render();if(await syncToSheet({action:'saveBusiness',business}))toast('Categoria removida da planilha.');});
   $('#cancelEdit').addEventListener('click',()=>{resetDishForm();if(dishEditDialog.open)dishEditDialog.close();});
-  $('#adminList').addEventListener('click',async event=>{const stock=event.target.closest('[data-stock]');const edit=event.target.closest('[data-edit]');const remove=event.target.closest('[data-delete]');if((stock||edit||remove)&&!catalogListUnlocked)return;if(stock){const dish=dishes.find(item=>item.id===stock.dataset.stock);if(!dish)return;const password=window.prompt(`Digite a senha da área restrita para ${dish.outOfStock?'marcar como disponível':'marcar como em falta'} “${dish.name}”.`);if(password===null)return;if(password!==ownerPassword){toast('Senha incorreta. O estoque não foi alterado.');return;}dish.outOfStock=!dish.outOfStock;try{await save();render();renderAdmin();toast(dish.outOfStock?'Produto marcado como em falta.':'Produto marcado como disponível.');}catch(error){dish.outOfStock=!dish.outOfStock;console.error('Não foi possível salvar o estoque:',error);toast('Não foi possível salvar a alteração.');}return;}if(edit){openDishEditor(edit.dataset.edit);}if(remove){const dish=dishes.find(item=>item.id===remove.dataset.delete);if(dish&&confirm(`Excluir “${dish.name}” do cardápio?`)){const password=await requestPassword('Digite a senha da área restrita para excluir este produto.');if(password===null)return;const previousDishes=dishes;dishes=dishes.filter(item=>item.id!==dish.id);try{await save();render();renderAdmin();toast('Produto removido.');}catch(error){dishes=previousDishes;console.error(error);toast('Não foi possível remover o produto.');}}}});
+  $('#adminList').addEventListener('click',async event=>{const stock=event.target.closest('[data-stock]');const edit=event.target.closest('[data-edit]');const remove=event.target.closest('[data-delete]');if(stock){const dish=dishes.find(item=>item.id===stock.dataset.stock);if(!dish)return;const password=window.prompt(`Digite a senha da área restrita para ${dish.outOfStock?'marcar como disponível':'marcar como em falta'} “${dish.name}”.`);if(password===null)return;if(password!==ownerPassword){toast('Senha incorreta. O estoque não foi alterado.');return;}dish.outOfStock=!dish.outOfStock;try{await save();render();renderAdmin();toast(dish.outOfStock?'Produto marcado como em falta.':'Produto marcado como disponível.');}catch(error){dish.outOfStock=!dish.outOfStock;console.error('Não foi possível salvar o estoque:',error);toast('Não foi possível salvar a alteração.');}return;}if(edit){openDishEditor(edit.dataset.edit);}if(remove){const dish=dishes.find(item=>item.id===remove.dataset.delete);if(dish&&confirm(`Excluir “${dish.name}” do cardápio?`)){const password=await requestPassword('Digite a senha da área restrita para excluir este produto.');if(password===null)return;const previousDishes=dishes;dishes=dishes.filter(item=>item.id!==dish.id);try{await save();render();renderAdmin();toast('Produto removido.');}catch(error){dishes=previousDishes;console.error(error);toast('Não foi possível remover o produto.');}}}});
   $('#editBusinessName').required = false;
   $('#editTagline').required = false;
   $('#hoursForm').addEventListener('submit',async event=>{event.preventDefault();business.weeklyHours={};document.querySelectorAll('#weeklyHours [data-day]').forEach(row=>{business.weeklyHours[row.dataset.day]={closed:row.querySelector('[data-closed]').checked,openTime:row.querySelector('[data-open]').value,closeTime:row.querySelector('[data-close-time]').value};});try{localStorage.setItem('saborNordesteBusiness',JSON.stringify(business));renderBusinessHours();toast('Horário salvo!');await syncToSheet({action:'saveBusiness',business});closeOwnerPanelAfterSave();}catch(error){console.error('Não foi possível salvar o horário:',error);toast('Não foi possível salvar o horário.');}});
@@ -2020,6 +2058,9 @@
         orderMessage: normalizeOrderMessage($('#editOrderMessage').value),
         address: $('#editAddress').value.trim(),
         mapsUrl: $('#editMapsUrl').value.trim(),
+        mapLatitude: $('#editMapLatitude').value,
+        mapLongitude: $('#editMapLongitude').value,
+        mapImage: mapImageDraft || business.mapImage || 'mapa.png',
         ogImage: business.ogImage || defaultOgImage,
         ogTitle: $('#editBusinessName').value.trim(),
         whatsapp,
