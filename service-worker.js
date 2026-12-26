@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_NAME = 'sabor-nordeste-pizzaria-v151';
+const CACHE_NAME = 'sabor-nordeste-pizzaria-v152';
 const APP_FILES = ['./', './index.html', './styles.css', './settings.css', './app.js', './manifest.webmanifest', './icon.ico', './apple-touch-icon.png', './icon-192.png', './icon-512.png', './icon-512-maskable.png', './capa-compartilhamento.jpg'];
 
 self.addEventListener('install', event => {
