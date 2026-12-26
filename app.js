@@ -541,9 +541,9 @@
     const mapLink=$('#footerMapLink');
     const lat=business.mapLatitude, lng=business.mapLongitude;
     const hasCoords=lat!==undefined&&lat!==null&&lat!==''&&lng!==undefined&&lng!==null&&lng!==''&&Number.isFinite(Number(lat))&&Number.isFinite(Number(lng))&&Math.abs(Number(lat))<=90&&Math.abs(Number(lng))<=180;
-    let mapUrl=hasCoords?'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(lat+','+lng):'';
+    let mapUrl=business.address?.trim()?'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(business.address.trim()):'';
     if(!mapUrl){try{const url=new URL(business.mapsUrl||'');if(['https:','http:'].includes(url.protocol))mapUrl=url.href;}catch{}}
-    if(!mapUrl&&business.address)mapUrl='https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(business.address);
+    if(!mapUrl&&hasCoords)mapUrl='https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(lat+','+lng);
     mapLink.hidden=false;
     mapLink.href=mapUrl||'https://www.google.com/maps';
     const mapImage=business.mapImage||'mapa.png';
@@ -1273,9 +1273,25 @@
     $('#editMapImage').value='';
     const source=business.mapImage||'mapa.png';
     if(source.startsWith('drive:'))setDishImage($('#editMapImagePreview'),source);else $('#editMapImagePreview').src=source;
-    $('#mapCoordinateStatus').textContent='Salve as configurações para fixar estas coordenadas no mapa.';
+    $('#mapCoordinateStatus').textContent='O rodapé usa o endereço da loja. Sem endereço, usa o link cadastrado ou as coordenadas.';
   }
   $('.admin-tabs [data-tab="identity"]').addEventListener('click',fillMapSettings);
+  const checkMapPoint=document.createElement('a');
+  checkMapPoint.className='text-button';
+  checkMapPoint.textContent='Conferir ponto no Google Maps';
+  checkMapPoint.target='_blank';checkMapPoint.rel='noopener noreferrer';
+  $('#captureMapCoordinates').after(checkMapPoint);
+  function updateMapPointLink(){
+    const lat=$('#editMapLatitude').value, lng=$('#editMapLongitude').value;
+    const valid=lat!==''&&lng!==''&&Number.isFinite(Number(lat))&&Number.isFinite(Number(lng))&&Math.abs(Number(lat))<=90&&Math.abs(Number(lng))<=180;
+    checkMapPoint.hidden=!valid;
+    if(valid)checkMapPoint.href='https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(lat+','+lng);
+    else checkMapPoint.removeAttribute('href');
+  }
+  $('#editMapLatitude').addEventListener('input',updateMapPointLink);
+  $('#editMapLongitude').addEventListener('input',updateMapPointLink);
+  $('.admin-tabs [data-tab="identity"]').addEventListener('click',updateMapPointLink);
+  updateMapPointLink();
   $('#captureMapCoordinates').addEventListener('click',()=>{
     const button=$('#captureMapCoordinates'), status=$('#mapCoordinateStatus');
     if(!navigator.geolocation){status.textContent='Geolocalização indisponível neste navegador.';return;}
@@ -1283,7 +1299,8 @@
     navigator.geolocation.getCurrentPosition(position=>{
       $('#editMapLatitude').value=position.coords.latitude.toFixed(6);
       $('#editMapLongitude').value=position.coords.longitude.toFixed(6);
-      status.textContent='Coordenadas capturadas. Salve para fixar a localização.';
+      updateMapPointLink();
+      status.textContent='Precisão informada pelo aparelho: cerca de '+Math.round(position.coords.accuracy)+' m. Confira o ponto no mapa antes de salvar. O endereço cadastrado tem prioridade no rodapé.';
       button.disabled=false;
     },error=>{
       status.textContent=error.code===1?'Permita o acesso à localização no navegador.':'Não foi possível capturar a localização. Tente novamente.';
