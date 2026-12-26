@@ -693,6 +693,8 @@ function doPost(e) {
       if (raw) {
         const business = JSON.parse(raw);
         if (business.themeVersions) delete business.themeVersions[id];
+        if (business.themeLabels) delete business.themeLabels[id];
+        if (business.themeLabels) delete business.themeLabels[id];
         if (business.activeTheme === id) business.activeTheme = '';
         writeChunkedData(configSheet, JSON.stringify(business));
         writeThemeSummary(ss, business);
@@ -931,7 +933,7 @@ function writeThemeSummary(ss, business) {
     THEME_SLOTS.forEach(slot => {
       if (!versions[month] || !versions[month][slot]) return;
       const file = themeFile(month, slot);
-      rows.push([month, file ? file.getName() : themeFileName(month, slot), 'temas', file ? file.getUrl() : '', String(versions[month][slot]), business.activeTheme === month ? 'Sim' : 'Não']);
+      rows.push([business.themeLabels && business.themeLabels[month] || month, file ? file.getName() : themeFileName(month, slot), 'temas', file ? file.getUrl() : '', String(versions[month][slot]), business.activeTheme === month ? 'Sim' : 'Não']);
     });
   });
   const sheet = getOrCreateSheet(ss, 'Temas da vitrine');

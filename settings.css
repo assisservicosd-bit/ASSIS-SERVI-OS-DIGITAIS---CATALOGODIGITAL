@@ -497,3 +497,93 @@ footer .footer-contact-row #deliveryImage{animation:footerDeliveryRide 1.4s ease
   .theme-group-details .theme-library-preview img{height:72px;object-fit:contain}
   .theme-group-details .theme-library-preview figure{padding:4px}
 }
+
+/* Tamanhos da vitrine principal */
+.menu-shell.monthly-cards .food-card{display:block;aspect-ratio:auto;min-height:0;align-self:stretch}
+.menu-shell.monthly-cards .food-card .food-photo{
+  display:block;width:100%;height:auto;aspect-ratio:1.35;object-fit:cover;
+}
+.menu-shell .special-feature.monthly-banner{
+  height:140px!important;aspect-ratio:auto;min-height:0!important;
+  padding:8px;grid-template-columns:minmax(0,1fr) 142px!important;
+}
+.menu-shell .special-feature.monthly-banner .special-feature-photo{
+  width:100%;height:100%;max-height:100%;object-fit:contain;transform:none;
+}
+.menu-shell .special-feature.monthly-banner .special-feature-copy strong{font-size:clamp(17px,4.8vw,23px)}
+.menu-shell .monthly-banner-fallback{aspect-ratio:auto;min-height:110px}
+@media(max-width:600px){
+  .menu-shell .special-feature.monthly-banner{height:118px!important;grid-template-columns:minmax(0,1fr) 105px!important;gap:8px;padding:7px}
+}
+@media(max-width:380px){
+  .menu-shell.monthly-cards .food-card .food-photo{aspect-ratio:1.65}
+}
+
+/* Fotos inteiras na vitrine e nos detalhes */
+.menu-shell .food-card .food-photo,
+.menu-shell.monthly-cards .food-card .food-photo{
+  object-fit:contain;object-position:center;background:#eef0e9;
+}
+.menu-shell .special-feature .special-feature-photo{
+  object-fit:contain;object-position:center;
+}
+#foodDialog .detail-gallery .detail-image{
+  object-fit:contain;object-position:center;background:#eef0e9;
+}
+
+/* Títulos e preços dos produtos centralizados */
+.menu-shell .food-card .food-info{text-align:center}
+.menu-shell .food-card .food-name,.menu-shell .food-card .food-price{ text-align:center }
+.menu-shell .food-card .food-bottom{position:relative;display:flex;justify-content:center;align-items:center;min-height:24px}
+.menu-shell .food-card .food-more{position:absolute;right:0}
+.menu-shell .special-feature .special-feature-copy{text-align:center;justify-items:center}
+#foodDialog .food-dialog-title,#foodDialog #detailPrice{text-align:center}
+
+/* Preço logo abaixo do título */
+.menu-shell .food-card .food-name{min-height:0;margin:4px 0 3px}
+.menu-shell .food-card .food-bottom{min-height:24px;margin:0}
+.menu-shell .food-card .food-price{line-height:1.2}
+.menu-shell .special-feature .special-feature-copy{gap:3px}
+
+/* Nome e preço dentro da área de leitura do cartão */
+.menu-shell .food-card .food-title-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:6px;text-align:left;margin:5px 0 3px}
+.menu-shell .food-card .food-title-row .food-name{margin:0;min-width:0;text-align:left;overflow-wrap:anywhere}
+.menu-shell .food-card .food-title-row .food-price{white-space:nowrap;text-align:right;font-size:clamp(11px,3.2vw,15px);line-height:1.3;color:var(--green)}
+.menu-shell.monthly-cards .food-card .food-info{padding:12px 16px 14px}
+.menu-shell .food-card .food-bottom{justify-content:flex-end;min-height:24px;margin:3px 0 0}
+.menu-shell .food-card .food-bottom .food-more{position:static}
+@media(max-width:380px){.menu-shell.monthly-cards .food-card .food-info{padding:10px 14px 12px}}
+
+/* Preço flutuante entre a foto e o texto */
+.menu-shell .food-card .food-photo-wrap{position:relative}
+.menu-shell .food-card .food-price-float{
+  position:absolute;right:12px;bottom:-12px;z-index:4;
+  padding:5px 10px;border-radius:20px;background:var(--green);color:#fff;
+  font-size:clamp(12px,3.2vw,15px);font-weight:800;line-height:1.2;
+  box-shadow:0 2px 7px #17221e33;white-space:nowrap;
+}
+.menu-shell .food-card .food-info{text-align:center;padding-top:18px}
+.menu-shell .food-card .food-name{text-align:center;margin:4px 0 3px;min-height:0}
+.menu-shell .food-card .food-bottom{justify-content:flex-end}
+
+/* Selo completo sobre a transição da foto */
+.menu-shell .food-card .food-photo-wrap{position:relative;overflow:visible;z-index:3}
+.menu-shell .food-card .food-price-float{
+  display:block;position:absolute;right:12px;bottom:0;transform:translateY(50%);
+  padding:6px 11px;z-index:5;
+}
+.menu-shell .food-card .food-info{padding-top:20px}
+
+.menu-shell .food-card .food-price-float{background:var(--price-badge-background,var(--green))}
+
+.price-color-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.price-color-row label{min-width:0}.menu-shell .food-card .food-price-float{color:var(--price-badge-text,#fff)}
+
+/* Moldura completa acima da foto e do texto */
+.menu-shell.monthly-cards .food-card .food-photo-wrap{z-index:auto}
+.menu-shell.monthly-cards .food-card::after{
+  inset:0;z-index:4;pointer-events:none;
+  background:var(--monthly-cards) center / 100% 100% no-repeat;
+}
+.menu-shell.monthly-cards .food-card .food-price-float{z-index:5}
+
+.config-main-actions[hidden]{display:none!important}
