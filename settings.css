@@ -280,3 +280,23 @@ footer .footer-contact-row #businessPhone{margin:0;text-align:left;overflow-wrap
  footer .footer-map-link img{width:90px;height:72px}
  footer .footer-contact-row #deliveryImage{width:110px;height:86px}
 }
+
+/* Movimento no rodapé */
+@keyframes footerMapPulse{
+  0%,100%{transform:scale(1)}
+  50%{transform:scale(1.045)}
+}
+@keyframes footerDeliveryRide{
+  0%,100%{transform:translateX(0) translateY(0) rotate(0deg)}
+  25%{transform:translateX(4px) translateY(-2px) rotate(-1deg)}
+  50%{transform:translateX(8px) translateY(0) rotate(0deg)}
+  75%{transform:translateX(4px) translateY(-2px) rotate(1deg)}
+}
+footer .footer-map-link img{animation:footerMapPulse 3.5s ease-in-out infinite;transform-origin:center}
+footer .footer-contact-row #deliveryImage{animation:footerDeliveryRide 1.4s ease-in-out infinite;transform-origin:center bottom}
+@media(prefers-reduced-motion:reduce){
+ footer .footer-map-link img,footer .footer-contact-row #deliveryImage{animation:none}
+}
+
+.special-feature-copy{animation:featureBannerEnter 2.5s cubic-bezier(.18,.72,.25,1) both}
+@media(prefers-reduced-motion:reduce){.special-feature-copy{animation:none}}

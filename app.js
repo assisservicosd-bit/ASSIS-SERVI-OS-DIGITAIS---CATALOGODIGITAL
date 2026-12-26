@@ -570,11 +570,14 @@
     const banner=$('#specialFeature');
     const bannerSlides=bannerItems.flatMap(dish=>dishImages(dish).map(image=>({dish,image})));
     const bannerSignature=bannerSlides.map(({dish,image})=>`${dish.id}|${image}|${dish.name}|${dish.price}`).join('::');
-    if(bannerSignature!==featuredSlideSignature){clearInterval(featuredSlideTimer);featuredSlideSignature=bannerSignature;featuredSlideIndex=0;if(bannerSlides.length>1)featuredSlideTimer=setInterval(()=>{featuredSlideIndex=(featuredSlideIndex+1)%bannerSlides.length;renderFeaturedBanner();},3500);}
+    if(bannerSignature!==featuredSlideSignature){clearInterval(featuredSlideTimer);featuredSlideSignature=bannerSignature;featuredSlideIndex=0;if(bannerSlides.length>1)featuredSlideTimer=setInterval(()=>{featuredSlideIndex=(featuredSlideIndex+1)%bannerSlides.length;renderFeaturedBanner();},10000);}
     function renderFeaturedBanner(){
       const slide=bannerSlides[featuredSlideIndex%bannerSlides.length];
       if(!slide)return;
       const {dish:bannerDish,image}=slide;
+      const slideKey=JSON.stringify([bannerDish.id,bannerDish.name,bannerDish.price,image]);
+      if(banner.dataset.slideKey===slideKey)return;
+      banner.dataset.slideKey=slideKey;
       banner.innerHTML=`<span class="special-feature-copy"><strong>${esc(bannerDish.name)}</strong><b>${money(bannerDish.price)}</b></span><img class="special-feature-photo" ${dishImageAttributes(image)} alt="Foto de ${esc(bannerDish.name)}">`;
       banner.dataset.food=bannerDish.id;
       banner.setAttribute('aria-label',`Ver produto em destaque: ${bannerDish.name}`);
