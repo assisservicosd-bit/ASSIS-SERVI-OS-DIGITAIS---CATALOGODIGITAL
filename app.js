@@ -2093,6 +2093,13 @@
         const imageData=deliveryImageDraft.startsWith('data:image/')?deliveryImageDraft:deliveryFile?await compactDeliveryImage(deliveryFile):newDeliveryImage;
         newDeliveryImage=await uploadDeliveryImageToDrive(imageData);
       }
+      const mapFile=$('#editMapImage').files[0];
+      let newMapImage=mapImageDraft||business.mapImage||'mapa.png';
+      if(mapFile||newMapImage.startsWith('data:image/')){
+        if(mapFile&&mapFile.size>8*1024*1024){toast('A imagem do mapa deve ter até 8 MB.');return;}
+        const imageData=mapImageDraft.startsWith('data:image/')?mapImageDraft:mapFile?await compactDeliveryImage(mapFile):newMapImage;
+        newMapImage=await uploadDeliveryImageToDrive(imageData);
+      }
       business = {
         ...business,
         name: $('#editBusinessName').value.trim(),
@@ -2104,7 +2111,7 @@
         mapUseCoordinates: mapUseCoordinatesDraft,
         mapLatitude: $('#editMapLatitude').value,
         mapLongitude: $('#editMapLongitude').value,
-        mapImage: mapImageDraft || business.mapImage || 'mapa.png',
+        mapImage: newMapImage,
         ogImage: business.ogImage || defaultOgImage,
         ogTitle: $('#editBusinessName').value.trim(),
         whatsapp,
@@ -2120,6 +2127,7 @@
       };
       heroImageDraft=newHeroImage;
       deliveryImageDraft=newDeliveryImage;
+      mapImageDraft=newMapImage;
       heroTransparencyPreview=null;
       localStorage.setItem('saborNordesteBusiness', JSON.stringify(business));
       setIdentityEditing(false);
