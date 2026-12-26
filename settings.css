@@ -418,3 +418,71 @@ footer .footer-contact-row #deliveryImage{animation:footerDeliveryRide 1.4s ease
 #foodDialog.monthly-detail-theme .food-dialog-content{min-height:0;height:100%;overflow:auto;overscroll-behavior:contain}
 #foodDialog.monthly-detail-theme .close-button{z-index:4}
 #foodDialog.monthly-detail-theme .detail-image{object-fit:contain}
+
+.theme-library h3{margin:0 0 5px;color:var(--green)}
+.theme-library p{font-size:13px;color:var(--muted);margin:4px 0 12px}
+.theme-library-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px}
+.theme-library-card{display:flex;flex-direction:column;gap:6px;align-items:center;min-width:0;padding:8px;border:2px solid var(--line);border-radius:10px;background:var(--paper);color:var(--green);font:700 13px var(--sans);cursor:pointer;text-transform:capitalize}
+.theme-library-card[aria-pressed="true"]{border-color:var(--green);background:#e6f1e5}
+.theme-library-card img{width:100%;height:82px;object-fit:contain;background:#e6e5dd;border-radius:5px}
+.theme-library-preview{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}
+.theme-library-preview figure{margin:0;padding:6px;border:1px solid var(--line);border-radius:7px;text-align:center;font-size:11px}
+.theme-library-preview img{display:block;width:100%;height:100px;object-fit:contain;background:#e6e5dd}
+.theme-editor{margin:16px 0;padding:10px;border:1px solid var(--line);border-radius:9px}
+.theme-editor summary{font-weight:700;color:var(--green);cursor:pointer;min-height:32px}
+.theme-editor input{max-width:100%}
+.monthly-theme-settings [hidden]{display:none!important}
+
+.theme-library-group{min-width:0;border:1px solid var(--line);border-radius:12px;padding:8px;background:var(--paper)}
+.theme-library-group .theme-library-card{width:100%;border:0;padding:0;background:transparent}
+.theme-library-group .theme-library-card[aria-expanded="true"]{color:var(--orange)}
+.theme-library-group .theme-library-card img{height:110px}
+.theme-group-details[hidden]{display:none!important}
+.theme-group-details .theme-library-preview{grid-template-columns:repeat(2,minmax(0,1fr))}
+#themeUploadFiles[hidden]{display:none!important}
+#addDriveTheme{margin:4px 0 8px;min-height:44px}
+#themeLibraryStatus{font-size:13px;color:var(--muted);margin:12px 0}
+
+.theme-library-group:has(.theme-group-details:not([hidden])){grid-column:1/-1;border-color:var(--green)}
+.theme-group-details .theme-library-preview img{height:clamp(100px,26vw,180px)}
+.theme-group-details .theme-save-actions button{min-height:44px}
+
+/* Limites da janela de detalhes conforme a tela */
+#foodDialog{
+  box-sizing:border-box;max-width:min(92vw,400px);
+  max-height:calc(84dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));
+}
+#foodDialog.monthly-detail-theme{
+  width:min(90vw,360px,calc((80dvh - 16px) * var(--detail-aspect,1)));
+  max-width:90vw;max-height:calc(80dvh - 16px);padding:0;
+}
+#foodDialog.monthly-detail-theme .food-dialog-content{
+  box-sizing:border-box;height:100%;padding:clamp(12px,4vw,22px);
+  overflow-y:auto;overflow-x:hidden;
+}
+#foodDialog.monthly-detail-theme .detail-image{
+  max-height:clamp(100px,26dvh,240px);object-fit:contain;
+}
+@media(max-height:500px){
+  #foodDialog.monthly-detail-theme{width:min(88vw,320px,calc((76dvh - 12px) * var(--detail-aspect,1)));max-height:76dvh}
+}
+
+/* A janela usa a largura disponível para leitura */
+#foodDialog,#foodDialog.monthly-detail-theme{
+  box-sizing:border-box;width:min(92vw,440px);max-width:92vw;
+  height:auto;aspect-ratio:auto;max-height:calc(88dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));
+}
+#foodDialog.monthly-detail-theme{padding:0;overflow:hidden}
+#foodDialog.monthly-detail-theme[open]{display:flex;flex-direction:column}
+#foodDialog.monthly-detail-theme .food-dialog-content{
+  box-sizing:border-box;width:100%;height:auto;min-height:0;overflow-y:auto;overflow-x:hidden;
+  padding:clamp(12px,3vw,18px);overscroll-behavior:contain;
+}
+#foodDialog.monthly-detail-theme .food-dialog-title{padding:18px 30px 16px}
+#foodDialog.monthly-detail-theme .dialog-body{padding:16px 12px 20px}
+#foodDialog.monthly-detail-theme .detail-image{width:100%;height:clamp(150px,32dvh,260px);max-height:none;object-fit:contain}
+#foodDialog.monthly-detail-theme .food-dialog-title h2{font-size:clamp(20px,5vw,28px);line-height:1.2;overflow-wrap:anywhere}
+#foodDialog.monthly-detail-theme .dialog-body p{font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+#foodDialog.monthly-detail-theme::after{background-size:100% 100%}
+
+.theme-back-button{min-height:44px;padding:10px 15px;border:1px solid var(--line);border-radius:9px;background:var(--paper);color:var(--green);font:700 14px var(--sans);cursor:pointer}

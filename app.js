@@ -2289,15 +2289,14 @@
         }).catch(error=>{console.warn('Não foi possível carregar a moldura do tema.',error);});
     }
   }
+
   const themePanel=document.createElement('section');
-  themePanel.className='monthly-theme-settings';
-  themePanel.id='identityThemePanel';themePanel.hidden=true;
-  themePanel.innerHTML='<p>Escolha o mês e envie os PNGs com fundo transparente. O topo emoldura a capa e o banner emoldura o destaque.</p>'+
-    '<label>Tema para editar<select id="themeMonth"></select></label>'+
-    '<button type="button" class="text-button" id="loadDecemberTheme">Carregar PNGs de dezembro</button>'+
-    ['Topo','Banner','Cartoes','CartoesInterno'].map(slot=>'<div class="theme-picker"><strong>'+(slot==='Cartoes'?'Cartões':slot==='CartoesInterno'?'Janela dos cartões':slot)+' — '+slot.toLowerCase()+'.png</strong><div class="theme-picker-actions"><button type="button" class="theme-gallery-button theme-gallery-'+slot.toLowerCase()+'" data-theme-pick="theme'+slot+'">Galeria</button></div><input id="theme'+slot+'" type="file" accept="image/*,.png" hidden><img id="theme'+slot+'Preview" class="theme-preview" alt="Prévia de '+slot.toLowerCase()+'" hidden></div>').join('')+
-    '<label>Tema ativo na vitrine<select id="themeActive"><option value="">Sem tema</option></select></label>'+
-    '<div class="theme-save-actions"><button type="button" class="primary-button" id="saveMonthlyTheme">Salvar e aplicar tema</button><button type="button" class="remove-theme-button" id="removeMonthlyTheme">Remover tema</button></div><small id="themeStatus" role="status" aria-live="polite"></small>';
+  themePanel.id='identityThemePanel';themePanel.className='monthly-theme-settings';themePanel.hidden=true;
+  themePanel.innerHTML='<h3>Galeria de temas</h3><p>Toque em um card para ver todas as imagens do tema.</p>'+
+    '<button type="button" class="primary-button" id="addDriveTheme">Adicionar ao Google Drive</button>'+
+    '<input id="themeUploadFiles" type="file" accept="image/png,.png" multiple hidden>'+
+    '<small>Selecione os PNGs do mesmo tema. Use os nomes topo.png, banner.png, cartoes.png e cartoesinterno.png.</small>'+
+    '<p id="themeLibraryStatus" role="status" aria-live="polite"></p><div id="themeLibraryGrid" class="theme-library-cards"></div>';
   $('#identityForm').after(themePanel);
   const identityTabs=document.createElement('div');
   identityTabs.className='identity-subtabs';identityTabs.setAttribute('role','tablist');identityTabs.setAttribute('aria-label','Identidade');
@@ -2307,129 +2306,151 @@
     $('#identityForm').hidden=theme;themePanel.hidden=!theme;
     $('#identityDataTab').setAttribute('aria-selected',String(!theme));
     $('#identityThemeTab').setAttribute('aria-selected',String(theme));
+    if(theme)void loadThemeGallery();
   }
   $('#identityDataTab').addEventListener('click',()=>selectIdentitySubtab(false));
   $('#identityThemeTab').addEventListener('click',()=>selectIdentitySubtab(true));
   $('.admin-tabs [data-tab="identity"]').addEventListener('click',()=>selectIdentitySubtab(false));
-  for(const [value,label] of themeMonths){
-    $('#themeMonth').add(new Option(label,value));
-    $('#themeActive').add(new Option(label,value));
-  }
-  const themeDraft={};
-  function resetThemeDraft(){
-    for(const slot of ['Topo','Banner','Cartoes','CartoesInterno']){
-      delete themeDraft[slot];
-      $('#theme'+slot).value='';
-      const preview=$('#theme'+slot+'Preview');preview.hidden=true;preview.removeAttribute('src');
-    }
-    $('#themeStatus').textContent='';
-  }
-  async function readThemeFile(file){
-    if(!file)throw new Error('Nenhuma imagem selecionada.');
-    const signature=new Uint8Array(await file.slice(0,8).arrayBuffer());
-    const png=[137,80,78,71,13,10,26,10].every((value,index)=>signature[index]===value);
-    if(png&&file.size<=8*1024*1024){
-      return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve('data:image/png;base64,'+String(reader.result).split(',')[1]);reader.onerror=()=>reject(new Error('Não foi possível ler a imagem.'));reader.readAsDataURL(file);});
-    }
-    const url=URL.createObjectURL(file);
-    try{
-      const image=new Image();image.src=url;await image.decode();
-      let scale=Math.min(1,2200/Math.max(image.naturalWidth,image.naturalHeight));
-      for(let attempt=0;attempt<8;attempt++){
-        const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
-        canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
-        const data=canvas.toDataURL('image/png');
-        if(data.length<=12000000)return data;
-        scale*=0.8;
-      }
-      throw new Error('A imagem é grande demais.');
-    }catch(error){throw new Error('Não foi possível abrir esta imagem. Escolha um PNG ou JPG.');}
-    finally{URL.revokeObjectURL(url);}
-  }
-  themePanel.querySelectorAll('[data-theme-pick]').forEach(button=>button.addEventListener('click',()=>document.getElementById(button.dataset.themePick).click()));
-  for(const slot of ['Topo','Banner','Cartoes','CartoesInterno']){
-    $('#theme'+slot).addEventListener('change',async event=>{
-      const input=event.target,file=input.files[0];if(!file)return;
-      try{const data=await readThemeFile(file);themeDraft[slot]=data;$('#themeActive').value=$('#themeMonth').value;const p=$('#theme'+slot+'Preview');p.src=data;p.hidden=false;$('#themeStatus').textContent='Imagem pronta para salvar.';}
-      catch(error){$('#themeStatus').textContent=error.message;input.value='';}
-    });
-  }
-  $('#themeMonth').addEventListener('change',()=>{resetThemeDraft();$('#themeActive').value=$('#themeMonth').value;});
-  $('.admin-tabs [data-tab="identity"]').addEventListener('click',()=>{
-    resetThemeDraft();$('#themeActive').value=business.activeTheme||'';$('#themeMonth').value=business.activeTheme||'dezembro';
-  });
-  $('#loadDecemberTheme').addEventListener('click',async()=>{
-    try{
-      const files=['topo','banner','cartoesinterno'].map(slot=>window.monthlyThemeExamples?.[slot]);
-      if(files.some(file=>!file))throw new Error('Os exemplos de dezembro não foram publicados. Publique theme-examples.js junto com o site.');
-      resetThemeDraft();$('#themeMonth').value='dezembro';$('#themeActive').value='dezembro';
-      ['Topo','Banner','CartoesInterno'].forEach((slot,index)=>{themeDraft[slot]=files[index];const p=$('#theme'+slot+'Preview');p.src=files[index];p.hidden=false;});
-      $('#themeStatus').textContent='PNGs de dezembro prontos. Salve para enviar ao Drive.';
-    }catch(error){$('#themeStatus').textContent=error.message;}
-  });
+  const libraryThemes=new Map();
+  let libraryLoaded=false,libraryBusy=false,selectedLibraryTheme='';
+  const themeSlotNames={topo:'Topo',banner:'Banner',cartoes:'Cartões',cartoesinterno:'Janela dos cartões'};
+  function themeStatus(message){$('#themeLibraryStatus').textContent=message;}
   async function checkThemeConnection(){
-    if(!API_URL)throw new Error('O endereço do Apps Script não está configurado.');
-    if(navigator.onLine===false)throw new Error('Sem conexão com a internet. Conecte-se e tente salvar novamente.');
-    let response;
-    try{response=await fetch(API_URL,{cache:'no-store'});}
-    catch(error){throw new Error('Não foi possível conectar ao Apps Script. Confira a conexão e se a implantação do aplicativo da Web está acessível.');}
-    let data;
-    try{data=await response.json();}catch(error){throw new Error('O endereço do Apps Script não retornou os dados da vitrine. Confira a URL da implantação.');}
-    if(!response.ok||data.monthlyThemes!=='v3')throw new Error('Atualize a implantação do Apps Script com o script.txt desta versão.');
+    if(!API_URL||navigator.onLine===false)throw new Error('Conecte-se à internet para acessar o Drive.');
+    let response,data;
+    try{response=await fetch(API_URL,{cache:'no-store'});data=await response.json();}
+    catch(error){throw new Error('Não foi possível conectar ao Apps Script. Confira a conexão.');}
+    if(!response.ok||data.monthlyThemes!=='v5')throw new Error('Atualize a implantação do Apps Script com o script.txt atual.');
   }
-  async function uploadThemePng(month,slot,image){
-    const revision=Date.now()+'_'+Math.random().toString(36).slice(2);
-    await fetch(API_URL,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'saveThemeImage',revision,month,slot,image})});
-    for(let i=0;i<60;i++){
+  async function themeDriveAction(action,values={}){
+    const revision='theme_'+Date.now()+'_'+Math.random().toString(36).slice(2);
+    await fetch(API_URL,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action,revision,...values})});
+    for(let i=0;i<90;i++){
       const response=await fetch(catalogEndpoint('catalogStatus',{revision}),{cache:'no-store'});
-      const status=await response.json();
-      if(status.status==='ok'&&status.image?.startsWith('theme:'))return;
-      if(status.status==='error'||status.status==='invalid')throw new Error(status.message||'Falha no Drive.');
+      const result=await response.json();
+      if(result.status==='ok')return result;
+      if(result.status==='error'||result.status==='invalid')throw new Error(result.message||'O Drive não confirmou a operação.');
       await new Promise(resolve=>setTimeout(resolve,1000));
     }
-    throw new Error('O Drive não confirmou o envio. Atualize a implantação do Apps Script.');
+    throw new Error('O Drive demorou a confirmar a operação. Atualize a galeria antes de tentar novamente.');
   }
-  $('#removeMonthlyTheme').addEventListener('click',async()=>{
-    const password=window.prompt('Digite a senha do proprietário para remover o tema.');
-    if(password===null)return;
-    if(password!==ownerPassword){$('#themeStatus').textContent='Senha incorreta. O tema foi mantido.';return;}
-    const remove=$('#removeMonthlyTheme'),save=$('#saveMonthlyTheme'),status=$('#themeStatus');
-    remove.disabled=true;save.disabled=true;status.textContent='Removendo tema da vitrine…';
-    try{
-      const next={...business,activeTheme:''};
-      if(!await syncToSheet({action:'saveBusiness',business:next}))throw new Error('Não foi possível confirmar a remoção. Tente novamente.');
-      business=next;localStorage.setItem('saborNordesteBusiness',JSON.stringify(business));
-      $('#themeActive').value='';resetThemeDraft();render();
-      closeOwnerPanelAfterSave();toast('Tema removido da vitrine.');
-    }catch(error){status.textContent=error.message;}
-    finally{remove.disabled=false;save.disabled=false;}
-  });
-  $('#saveMonthlyTheme').addEventListener('click',async()=>{
-    const button=$('#saveMonthlyTheme'),status=$('#themeStatus'),month=$('#themeMonth').value,active=$('#themeActive').value;
-    if(!active&&business.activeTheme){
-      const password=window.prompt('Digite a senha do proprietário para desativar o tema.');
-      if(password===null)return;
-      if(password!==ownerPassword){status.textContent='Senha incorreta. O tema foi mantido.';return;}
-    }
-    button.disabled=true;status.textContent='Salvando tema no Drive…';
+  function setThemeLibraryBusy(busy){
+    libraryBusy=busy;themePanel.querySelectorAll('button').forEach(button=>button.disabled=busy);
+  }
+  async function loadThemeGallery(force=false){
+    if(libraryBusy||libraryLoaded&&!force)return;
+    setThemeLibraryBusy(true);themeStatus('Carregando temas do Drive…');
     try{
       await checkThemeConnection();
-      const versions=structuredClone(business.themeVersions||{});
-      versions[month]=versions[month]||{};
-      for(const slot of ['Topo','Banner','Cartoes','CartoesInterno']){
-        if(!themeDraft[slot])continue;
-        await uploadThemePng(month,slot.toLowerCase(),themeDraft[slot]);
-        versions[month][slot.toLowerCase()]=Date.now();
+      await themeDriveAction('organizeThemes');
+      const response=await fetch(catalogEndpoint('themeCatalog'),{cache:'no-store'}),data=await response.json();
+      if(!Array.isArray(data.themes))throw new Error(data.error||'Não foi possível listar os temas.');
+      libraryThemes.clear();for(const entry of data.themes)libraryThemes.set(entry.id,entry.slots);
+      libraryLoaded=true;renderThemeGallery();
+      themeStatus(data.themes.length?'Toque em um card para ver as imagens.':'Nenhum tema cadastrado. Adicione os PNGs ao Drive.');
+    }catch(error){themeStatus(error.message||'Falha ao carregar os temas.');}
+    finally{setThemeLibraryBusy(false);}
+  }
+  function fillThemeImage(image,id,slot,version){
+    fetch(catalogEndpoint('themeImage',{month:id,slot,version}),{cache:'no-store'})
+      .then(response=>response.json()).then(data=>{if(data.data)image.src=data.data;}).catch(()=>{});
+  }
+  function renderThemeGallery(){
+    const grid=$('#themeLibraryGrid');grid.replaceChildren();
+    for(const [id,slots] of libraryThemes){
+      const card=document.createElement('article');card.className='theme-library-group';
+      const pick=document.createElement('button');pick.type='button';pick.className='theme-library-card';
+      const cover=document.createElement('img');cover.alt='';cover.loading='lazy';
+      const label=document.createElement('span');label.textContent=id.replace(/-/g,' ');
+      const active=document.createElement('small');active.textContent=business.activeTheme===id?'Tema ativo':'';
+      pick.append(cover,label,active);
+      const details=document.createElement('div');details.className='theme-group-details';details.hidden=selectedLibraryTheme!==id;
+      const first=['topo','banner','cartoes','cartoesinterno'].find(slot=>slots[slot]);
+      if(first)fillThemeImage(cover,id,first,slots[first]);
+      let loaded=false;
+      function expand(){
+        selectedLibraryTheme=selectedLibraryTheme===id?'':id;
+        renderThemeGallery();
       }
-      if(active&&!Object.keys(versions[active]||{}).length)throw new Error('Envie ao menos um PNG para o mês escolhido como tema ativo.');
-      const next={...business,themeVersions:versions,activeTheme:active};
-      if(!await syncToSheet({action:'saveBusiness',business:next}))throw new Error('Não foi possível confirmar a configuração do tema.');
+      pick.addEventListener('click',expand);
+      pick.setAttribute('aria-expanded',String(!details.hidden));
+      if(!details.hidden&&!loaded){
+        const previews=document.createElement('div');previews.className='theme-library-preview';
+        for(const slot of Object.keys(themeSlotNames)){
+          if(!slots[slot])continue;
+          const figure=document.createElement('figure'),image=document.createElement('img'),caption=document.createElement('figcaption');
+          caption.textContent=themeSlotNames[slot];image.alt=themeSlotNames[slot];
+          figure.append(image,caption);previews.append(figure);fillThemeImage(image,id,slot,slots[slot]);
+        }
+        const actions=document.createElement('div');actions.className='theme-save-actions';
+        const apply=document.createElement('button');apply.type='button';apply.className='primary-button';apply.textContent='Aplicar';
+        const remove=document.createElement('button');remove.type='button';remove.className='remove-theme-button';remove.textContent='Deletar';
+        apply.addEventListener('click',()=>void applyLibraryTheme(id));
+        remove.addEventListener('click',()=>void deleteLibraryTheme(id));
+        const back=document.createElement('button');back.type='button';back.className='theme-back-button';back.textContent='← Voltar';
+        back.addEventListener('click',()=>{selectedLibraryTheme='';renderThemeGallery();});
+        actions.append(apply,remove,back);details.append(previews,actions);loaded=true;
+      }
+      card.append(pick,details);grid.append(card);
+    }
+  }
+  async function applyLibraryTheme(id){
+    if(libraryBusy)return;
+    setThemeLibraryBusy(true);themeStatus('Aplicando tema…');
+    try{
+      const versions=structuredClone(business.themeVersions||{});
+      for(const [key,slots] of libraryThemes)versions[key]={...slots};
+      const next={...business,themeVersions:versions,activeTheme:id};
+      if(!await syncToSheet({action:'saveBusiness',business:next}))throw new Error('Não foi possível salvar o tema na planilha.');
       business=next;localStorage.setItem('saborNordesteBusiness',JSON.stringify(business));render();
-      resetThemeDraft();status.textContent='Tema salvo e aplicado.';closeOwnerPanelAfterSave();toast('Tema salvo e aplicado.');
-    }catch(error){status.textContent=error instanceof TypeError?'A conexão falhou durante o envio. Confira a internet e a implantação do Apps Script e tente novamente.':error.message;}
-    finally{button.disabled=false;}
+      closeOwnerPanelAfterSave();toast('Tema aplicado.');
+    }catch(error){themeStatus(error.message);}
+    finally{setThemeLibraryBusy(false);}
+  }
+  async function deleteLibraryTheme(id){
+    if(libraryBusy)return;
+    const password=window.prompt('Digite a senha do proprietário para deletar este tema.');
+    if(password===null)return;
+    if(password!==ownerPassword){themeStatus('Senha incorreta. O tema foi mantido.');return;}
+    if(!window.confirm('Deletar este tema e seus PNGs do Google Drive?'))return;
+    setThemeLibraryBusy(true);themeStatus('Deletando tema…');
+    try{
+      await themeDriveAction('deleteTheme',{id});
+      const versions={...(business.themeVersions||{})};delete versions[id];
+      business={...business,themeVersions:versions,activeTheme:business.activeTheme===id?'':business.activeTheme};
+      localStorage.setItem('saborNordesteBusiness',JSON.stringify(business));render();
+      libraryThemes.delete(id);selectedLibraryTheme='';renderThemeGallery();themeStatus('Tema deletado do Drive e removido da planilha.');
+    }catch(error){themeStatus(error.message);}
+    finally{setThemeLibraryBusy(false);}
+  }
+  $('#addDriveTheme').addEventListener('click',()=>$('#themeUploadFiles').click());
+  $('#themeUploadFiles').addEventListener('change',async event=>{
+    const input=event.target,files=[...input.files];input.value='';if(!files.length)return;
+    const selected=new Map();
+    try{
+      for(const file of files){
+        const name=file.name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\.png$/,'');
+        const slot=Object.keys(themeSlotNames).find(key=>name===key||name.endsWith('--'+key)||name.endsWith('-'+key));
+        if(!slot||!file.name.toLowerCase().endsWith('.png'))throw new Error('Use os nomes topo.png, banner.png, cartoes.png ou cartoesinterno.png.');
+        if(selected.has(slot))throw new Error('Selecione apenas um PNG de cada tipo.');
+        if(file.size>8*1024*1024)throw new Error('Cada PNG deve ter até 8 MB.');
+        selected.set(slot,file);
+      }
+      await checkThemeConnection();
+      setThemeLibraryBusy(true);themeStatus('Enviando PNGs ao Drive…');
+      const id='tema-'+Date.now();
+      const slots={};
+      for(const [slot,file] of selected){
+        const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve('data:image/png;base64,'+String(reader.result).split(',')[1]);reader.onerror=reject;reader.readAsDataURL(file);});
+        await themeDriveAction('saveThemeImage',{month:id,slot,image:data});slots[slot]=Date.now();
+      }
+      const versions={...(business.themeVersions||{}),[id]:slots},next={...business,themeVersions:versions};
+      if(!await syncToSheet({action:'saveBusiness',business:next}))throw new Error('PNG enviado. Não foi possível confirmar o registro na planilha.');
+      business=next;localStorage.setItem('saborNordesteBusiness',JSON.stringify(business));
+      libraryThemes.set(id,slots);selectedLibraryTheme=id;renderThemeGallery();themeStatus('Tema adicionado ao Drive e registrado na planilha.');
+    }catch(error){themeStatus(error.message||'Não foi possível enviar os PNGs.');}
+    finally{setThemeLibraryBusy(false);}
   });
-
   const identityEditFields=[...$('#identityForm').querySelectorAll('input:not([type="hidden"]),select,textarea')];
   const editShareTextField=$('#editShareText');
   const editShareTextToggle=$('#editShareTextToggle');

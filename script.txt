@@ -531,6 +531,10 @@ function doGet(e) {
     try { return jsonOutput(driveAccountList()); }
     catch (error) { return jsonOutput({ error: 'Nao foi possivel consultar as contas.' }); }
   }
+  if (params.action === 'themeCatalog') {
+    try { return jsonOutput(listThemeCatalog()); }
+    catch (error) { return jsonOutput({ error: 'Nao foi possivel listar os temas.' }); }
+  }
   if (params.action === 'themeImage') {
     try { return jsonOutput(readThemeImage(String(params.month || ''), String(params.slot || ''))); }
     catch (error) { return jsonOutput({ error: 'Imagem de tema indisponivel.' }); }
@@ -580,7 +584,7 @@ function doGet(e) {
 
   if (!dishRaw && !configRaw) {
     return ContentService.createTextOutput(
-      JSON.stringify({ initialized: false, imageStorage: 'drive-v1', driveAccounts: 'v1', monthlyThemes: 'v3', whatsappCover: 'v1', githubCoverConfigured: githubCoverConfigured() })
+      JSON.stringify({ initialized: false, imageStorage: 'drive-v1', driveAccounts: 'v1', monthlyThemes: 'v5', whatsappCover: 'v1', githubCoverConfigured: githubCoverConfigured() })
     ).setMimeType(ContentService.MimeType.JSON);
   }
 
@@ -588,7 +592,7 @@ function doGet(e) {
     initialized: true,
     imageStorage: 'drive-v1',
     driveAccounts: 'v1',
-    monthlyThemes: 'v3',
+    monthlyThemes: 'v5',
     whatsappCover: 'v1',
     githubCoverConfigured: githubCoverConfigured(),
     dishes: dishRaw ? JSON.parse(dishRaw) : null,
@@ -668,6 +672,33 @@ function doPost(e) {
       CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify({ status: 'ok' }), 21600);
     }
 
+    if (payload.action === 'organizeThemes' && catalogRevision) {
+      const result = organizeThemes();
+      const raw = readChunkedData(getOrCreateSheet(ss, 'Configuracoes'));
+      if (raw) writeThemeSummary(ss, JSON.parse(raw));
+      CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify(result), 21600);
+    }
+    if (payload.action === 'deleteTheme' && catalogRevision) {
+      const id = String(payload.id || '');
+      if (!id || themeSlug(id) !== id) throw new Error('Tema invalido.');
+      const root = themeRoot(false);
+      if (!root) throw new Error('Pasta de temas indisponivel.');
+      let removed = 0;
+      THEME_SLOTS.forEach(slot => {
+        const files = root.getFilesByName(themeFileName(id, slot));
+        while (files.hasNext()) { files.next().setTrashed(true); removed++; }
+      });
+      const configSheet = getOrCreateSheet(ss, 'Configuracoes');
+      const raw = readChunkedData(configSheet);
+      if (raw) {
+        const business = JSON.parse(raw);
+        if (business.themeVersions) delete business.themeVersions[id];
+        if (business.activeTheme === id) business.activeTheme = '';
+        writeChunkedData(configSheet, JSON.stringify(business));
+        writeThemeSummary(ss, business);
+      }
+      CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify({ status: 'ok', removed: removed }), 21600);
+    }
     if (payload.action === 'saveThemeImage' && catalogRevision) {
       const result = saveThemeImage(payload);
       CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify(result), 21600);
@@ -702,6 +733,7 @@ function doPost(e) {
       const resetAt = currentCatalogResetAt(ss);
       if (Number(payload.business.resetAt) < resetAt) throw new Error('O sistema foi zerado. Atualize a página antes de salvar configurações.');
       writeChunkedData(getOrCreateSheet(ss, 'Configuracoes'), JSON.stringify({ ...payload.business, resetAt: resetAt || Number(payload.business.resetAt) || 0 }));
+      if (payload.business.themeVersions || Object.prototype.hasOwnProperty.call(payload.business, 'activeTheme')) writeThemeSummary(ss, payload.business);
       if (catalogRevision) CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify({ status: 'ok' }), 21600);
     }
 
@@ -800,50 +832,111 @@ function correctDishTextWithGemini(payload) {
   };
 }
 
-const THEME_MONTHS = ['dia-a-dia','janeiro','fevereiro','marco','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
-function themeFolder(month, create) {
-  if (!THEME_MONTHS.includes(month)) throw new Error('Mes invalido.');
+
+const THEME_SLOTS = ['topo','banner','cartoes','cartoesinterno'];
+function themeRoot(create) {
   const props = PropertiesService.getScriptProperties();
-  let root = null;
   const id = props.getProperty('THEMES_FOLDER_ID');
-  if (id) root = DriveApp.getFolderById(id);
-  if (!root) {
-    const found = DriveApp.getRootFolder().getFoldersByName('temas');
-    if (found.hasNext()) root = found.next();
-    else if (create) root = DriveApp.getRootFolder().createFolder('temas');
-    if (root) props.setProperty('THEMES_FOLDER_ID', root.getId());
-  }
+  if (id) return DriveApp.getFolderById(id);
+  const folders = DriveApp.getRootFolder().getFoldersByName('temas');
+  const root = folders.hasNext() ? folders.next() : create ? DriveApp.getRootFolder().createFolder('temas') : null;
+  if (root) props.setProperty('THEMES_FOLDER_ID', root.getId());
+  return root;
+}
+function themeSlug(value) {
+  const slug = String(value || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+  if (!slug) throw new Error('Nome de tema invalido.');
+  return slug;
+}
+function themeFileName(month, slot) {
+  if (!THEME_SLOTS.includes(slot)) throw new Error('Imagem de tema invalida.');
+  return themeSlug(month) + '--' + slot + '.png';
+}
+function themeFile(month, slot) {
+  const root = themeRoot(false);
   if (!root) return null;
-  if (create) THEME_MONTHS.forEach(name => {
-    const folderName = name === 'marco' ? 'março' : name;
-    const folders = root.getFoldersByName(folderName);
-    if (!folders.hasNext()) root.createFolder(folderName);
-  });
-  const folders = root.getFoldersByName(month === 'marco' ? 'março' : month);
-  return folders.hasNext() ? folders.next() : null;
+  const files = root.getFilesByName(themeFileName(month, slot));
+  return files.hasNext() ? files.next() : null;
+}
+function organizeThemes() {
+  const root = themeRoot(true);
+  let moved = 0;
+  const folders = root.getFolders();
+  const children = [];
+  while (folders.hasNext()) children.push(folders.next());
+  function flatten(folder, prefix) {
+    const subfolders = folder.getFolders(), subs = [];
+    while (subfolders.hasNext()) subs.push(subfolders.next());
+    subs.forEach(sub => flatten(sub, prefix + '-' + themeSlug(sub.getName())));
+    const files = folder.getFiles(), list = [];
+    while (files.hasNext()) list.push(files.next());
+    list.forEach(file => {
+      const original = file.getName();
+      const slot = original.replace(/\.png$/i, '').toLowerCase();
+      let name = THEME_SLOTS.includes(slot) ? themeFileName(prefix, slot) : prefix + '--' + original;
+      if (root.getFilesByName(name).hasNext()) name = prefix + '--' + file.getId().slice(-8) + '--' + original;
+      file.setName(name);
+      file.moveTo(root);
+      moved++;
+    });
+    if (!folder.getFiles().hasNext() && !folder.getFolders().hasNext()) folder.setTrashed(true);
+  }
+  children.forEach(folder => flatten(folder, themeSlug(folder.getName())));
+  return { status: 'ok', moved: moved };
+}
+function listThemeCatalog() {
+  const root = themeRoot(false), themes = {};
+  if (!root) return { themes: [] };
+  const files = root.getFiles();
+  while (files.hasNext()) {
+    const file = files.next();
+    const match = file.getName().match(/^([a-z0-9-]+)--(topo|banner|cartoes|cartoesinterno)\.png$/);
+    if (!match) continue;
+    const id = match[1];
+    if (!themes[id]) themes[id] = { id: id, slots: {} };
+    themes[id].slots[match[2]] = file.getLastUpdated().getTime();
+  }
+  return { themes: Object.keys(themes).sort().map(id => themes[id]) };
 }
 function saveThemeImage(payload) {
-  const slot = String(payload.slot || '');
-  if (!['topo','banner','cartoes','cartoesinterno'].includes(slot)) throw new Error('Imagem de tema invalida.');
+  const slot = String(payload.slot || ''), month = themeSlug(payload.month);
+  const name = themeFileName(month, slot);
   const image = String(payload.image || '');
   const encoded = image.startsWith('data:image/png;base64,') ? image.slice(22) : '';
   if (!encoded || encoded.length > 12000000 || !/^[A-Za-z0-9+/=]+$/.test(encoded)) throw new Error('Envie um PNG de ate 8 MB.');
-  const match = [image, encoded];
-  const folder = themeFolder(String(payload.month || ''), true);
-  const name = slot + '.png';
-  const previous = folder.getFilesByName(name);
-  const old = [];
+  const root = themeRoot(true), previous = root.getFilesByName(name), old = [];
   while (previous.hasNext()) old.push(previous.next());
-  const file = folder.createFile(Utilities.newBlob(Utilities.base64Decode(match[1]), 'image/png', name));
-  old.forEach(item => item.setTrashed(true));
-  return { status: 'ok', image: 'theme:' + payload.month + ':' + slot };
+  root.createFile(Utilities.newBlob(Utilities.base64Decode(encoded), 'image/png', name));
+  old.forEach(file => file.setTrashed(true));
+  return { status: 'ok', image: 'theme:' + month + ':' + slot };
 }
 function readThemeImage(month, slot) {
-  if (!['topo','banner','cartoes','cartoesinterno'].includes(slot)) throw new Error('Imagem invalida.');
-  const folder = themeFolder(month, false);
-  if (!folder) throw new Error('Tema indisponivel.');
-  const files = folder.getFilesByName(slot + '.png');
-  if (!files.hasNext()) throw new Error('Imagem indisponivel.');
-  const blob = files.next().getBlob();
+  let file = themeFile(month, slot);
+  if (!file) {
+    // Mantém a vitrine disponível antes da organização dos arquivos antigos.
+    const root = themeRoot(false);
+    const legacyName = month === 'marco' ? 'março' : themeSlug(month);
+    const folders = root ? root.getFoldersByName(legacyName) : null;
+    const files = folders && folders.hasNext() ? folders.next().getFilesByName(slot + '.png') : null;
+    if (files && files.hasNext()) file = files.next();
+  }
+  if (!file) throw new Error('Imagem indisponivel.');
+  const blob = file.getBlob();
   return { data: 'data:image/png;base64,' + Utilities.base64Encode(blob.getBytes()) };
+}
+function writeThemeSummary(ss, business) {
+  const versions = business.themeVersions || {};
+  const rows = [['Tema','Arquivo','Pasta no Drive','Link do arquivo','Versão','Ativo na vitrine']];
+  Object.keys(versions).sort().forEach(month => {
+    THEME_SLOTS.forEach(slot => {
+      if (!versions[month] || !versions[month][slot]) return;
+      const file = themeFile(month, slot);
+      rows.push([month, file ? file.getName() : themeFileName(month, slot), 'temas', file ? file.getUrl() : '', String(versions[month][slot]), business.activeTheme === month ? 'Sim' : 'Não']);
+    });
+  });
+  const sheet = getOrCreateSheet(ss, 'Temas da vitrine');
+  sheet.clearContents();
+  sheet.getRange(1, 1, rows.length, rows[0].length).setNumberFormat('@').setValues(rows);
+  sheet.setFrozenRows(1);
+  sheet.autoResizeColumns(1, rows[0].length);
 }
