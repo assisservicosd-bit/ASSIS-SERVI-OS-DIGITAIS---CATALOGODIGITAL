@@ -1717,6 +1717,37 @@
     }catch(error){showDishNotice(error.message||'Não foi possível criar a propaganda.');}
     finally{button.disabled=false;button.textContent='Criar propaganda com Gemini ✨';}
   });
+  async function requestDishTextCorrection(){
+    const revision='text_'+Date.now()+'_'+Math.random().toString(36).slice(2);
+    const original={name:$('#dishName').value.trim(),description:$('#dishDescription').value.trim(),specifications:$('#dishIngredients').value.trim()};
+    await fetch(API_URL,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'correctDishText',revision,...original})});
+    for(let attempt=0;attempt<90;attempt++){
+      const response=await fetch(catalogEndpoint('catalogStatus',{revision}),{cache:'no-store'});
+      if(!response.ok)throw new Error('Não foi possível consultar a correção do Gemini.');
+      const status=await response.json();
+      if(status.status==='ok'&&status.corrected)return status.corrected;
+      if(status.status==='error'||status.status==='invalid')throw new Error(status.message||'O Gemini não conseguiu corrigir o texto.');
+      await new Promise(resolve=>setTimeout(resolve,1000));
+    }
+    throw new Error('A correção do Gemini demorou demais. Tente salvar novamente.');
+  }
+  let dishTextCorrectionInProgress=false,skipDishTextCorrectionOnce=false;
+  $('#dishForm').addEventListener('submit',async event=>{
+    if(skipDishTextCorrectionOnce){skipDishTextCorrectionOnce=false;return;}
+    if(dishTextCorrectionInProgress){event.preventDefault();event.stopImmediatePropagation();return;}
+    dishTextCorrectionInProgress=true;event.preventDefault();event.stopImmediatePropagation();
+    showDishNotice('O Gemini está revisando o nome, a descrição e as especificações…','progress');
+    try{
+      const corrected=await requestDishTextCorrection();
+      for(const [id,key] of [['dishName','name'],['dishDescription','description'],['dishIngredients','specifications']]){
+        const field=$(`#${id}`);if(typeof corrected[key]==='string'){field.value=corrected[key];field.dispatchEvent(new Event('input',{bubbles:true}));}
+      }
+      showDishNotice('Texto corrigido. Salvando o produto…','progress');
+      skipDishTextCorrectionOnce=true;
+      $('#dishForm').requestSubmit(event.submitter||$('#saveDish'));
+    }catch(error){showDishNotice(error.message||'Não foi possível corrigir o texto. Tente novamente.');}
+    finally{dishTextCorrectionInProgress=false;}
+  },true);
   let dishSaveInProgress=false;
   $('#dishForm').addEventListener('submit',async event=>{event.preventDefault();if(dishSaveInProgress)return;const id=$('#dishId').value;const existing=dishes.find(dish=>dish.id===id);const name=$('#dishName').value.trim();const ingredients=$('#dishIngredients').value.trim();if(existing&&(name!==existing.name||ingredients!==existing.ingredients)){const password=window.prompt('Digite a senha da área restrita para alterar o nome ou as especificações.');if(password===null)return;if(password!==ownerPassword){showDishNotice('Senha incorreta. O nome e as especificações não foram alterados.');return;}}dishSaveInProgress=true;const form=$('#dishForm'),button=$('#saveDish'),previousLabel=button.innerHTML;let completed=false;form.inert=true;button.disabled=true;button.textContent='Salvando...';showDishNotice('Processando fotos e salvando o produto...','progress');try{let images=dishImages(existing||{}).filter((_,index)=>!removedDishPhotoIndexes.has(index));try{const files=selectedDishPhotos;if(files.length+images.length>5){showDishNotice(`Este produto aceita até 5 fotos. Já existem ${images.length}; remova algumas ou escolha menos fotos.`);return;}for(const file of files){if(file.size>30*1024*1024){showDishNotice('Cada foto deve ter até 30 MB.');return;}}for(const file of files)images.push(await compactImage(file));}catch(error){console.error('Não foi possível carregar as fotos:',error);showDishNotice('Não foi possível carregar as fotos.');return;}const image=images[0]||PHOTO('photo-1547592180-85f173990554');const selectedCategory=$('#dishCategory').value;let affiliateUrl='';if(isAffiliateCategory(selectedCategory)){try{const parsed=new URL($('#dishAffiliateUrl').value.trim());if(!['http:','https:'].includes(parsed.protocol))throw new Error('URL inválida');affiliateUrl=parsed.href;}catch(error){showDishNotice('Informe um link de afiliado válido começando com http:// ou https://.');$('#dishAffiliateUrl').focus();return;}}const specialStart=selectedCategory==='Especial do dia'?getSplitDateTime('dishSpecialStart'):'';const specialEnd=selectedCategory==='Especial do dia'?getSplitDateTime('dishSpecialEnd'):'';const specialSchedule=specialStart&&specialEnd?{start:specialStart,end:specialEnd}:undefined;const dish={id:id||`dish-${Date.now()}`,name,category:selectedCategory,price:Number($('#dishPrice').value),description:$('#dishDescription').value.trim(),ingredients,image,images,affiliateUrl,featured:Boolean(document.querySelector('#dishFeatured').checked),hidden:Boolean(document.querySelector('#dishHidden').checked),outOfStock:Boolean(existing?.outOfStock),...(specialSchedule?{specialSchedule}:{})};const previousDishes=dishes;if(dish.featured)dishes=dishes.map(item=>({...item,featured:false}));dishes=existing?dishes.map(item=>item.id===id?dish:item):[...dishes,dish];try{await save();}catch(error){dishes=previousDishes;console.error('Não foi possível salvar a vitrine:',error);showDishNotice('Não foi possível gravar no armazenamento do navegador. Verifique o espaço disponível no aparelho.');return;}const cloudSynced=await dishSyncQueue;completed=true;if(existing&&dishEditDialog.open){dishEditDialog.close();}else{closeOwnerPanelAfterSave();}resetDishForm();updateAffiliateField();render();renderAdmin();if(cloudSynced){toast(existing?'Produto atualizado!':'Produto adicionado à vitrine!');}else{showDishNotice('Produto salvo neste aparelho. A sincronizacao com o Drive esta pendente. Use o botao de sincronizar fotos.');}}catch(error){console.error('Falha ao salvar produto:',error);showDishNotice('Não foi possível concluir o salvamento. Tente novamente.');}finally{dishSaveInProgress=false;form.inert=false;button.disabled=false;if(!completed)button.innerHTML=previousLabel;}});
   customCategories.forEach(name=>{if(![...$('#dishCategory').options].some(option=>option.value===name))$('#dishCategory').add(new Option(name,name));});

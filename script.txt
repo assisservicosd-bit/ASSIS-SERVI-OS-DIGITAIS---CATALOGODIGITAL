@@ -612,6 +612,10 @@ function doPost(e) {
 
     const payload = JSON.parse(raw);
     if (/^[A-Za-z0-9_-]{1,100}$/.test(payload.revision || '')) catalogRevision = payload.revision;
+    if (payload.action === 'correctDishText' && catalogRevision) {
+      const corrected = correctDishTextWithGemini(payload);
+      CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify({ status: 'ok', corrected: corrected }), 600);
+    }
     if (payload.action === 'generateDishAd' && catalogRevision) {
       const ad = generateDishAdvertisement(payload);
       CacheService.getScriptCache().put('catalog:' + catalogRevision, JSON.stringify({ status: 'ok', ad: ad }), 600);
@@ -735,4 +739,48 @@ function generateDishAdvertisement(payload) {
     : '';
   if (!text) throw new Error('O Gemini não retornou uma propaganda. Tente novamente.');
   return text.replace(/^['"“”]+|['"“”]+$/g, '').slice(0, 300);
+}
+
+function correctDishTextWithGemini(payload) {
+  const apiKey = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
+  if (!apiKey) throw new Error('Configure GEMINI_API_KEY nas propriedades do Apps Script.');
+  const original = {
+    name: String(payload.name || '').trim().slice(0, 100),
+    description: String(payload.description || '').trim().slice(0, 4000),
+    specifications: String(payload.specifications || '').trim().slice(0, 4000)
+  };
+  const prompt = [
+    'Revise somente ortografia, acentuação, gramática básica, letras maiúsculas e pontuação dos textos abaixo em português do Brasil.',
+    'Não altere o sentido, não reescreva para propaganda, não acrescente nem remova informações.',
+    'Preserve nomes de marcas, nomes próprios, medidas, números, preços, siglas, URLs e termos técnicos como foram escritos, exceto por erro ortográfico evidente.',
+    'Campos vazios devem continuar vazios.',
+    'Responda somente com um objeto JSON válido com as chaves name, description e specifications, todas com valores de texto.',
+    JSON.stringify(original)
+  ].join('\n');
+  const response = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { 'x-goog-api-key': apiKey },
+    payload: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.1, maxOutputTokens: 800 } }),
+    muteHttpExceptions: true
+  });
+  const code = response.getResponseCode();
+  let data = {};
+  try { data = JSON.parse(response.getContentText()); } catch (error) {}
+  if (code < 200 || code >= 300) {
+    const detail = data.error && data.error.message ? String(data.error.message).slice(0, 180) : 'Resposta inválida do Gemini.';
+    throw new Error('Gemini não conseguiu corrigir o texto: ' + detail);
+  }
+  let text = data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts
+    ? data.candidates[0].content.parts.map(part => part.text || '').join('').trim()
+    : '';
+  text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  let corrected;
+  try { corrected = JSON.parse(text); }
+  catch (error) { throw new Error('O Gemini retornou uma correção em formato inválido.'); }
+  return {
+    name: typeof corrected.name === 'string' && corrected.name.trim() ? corrected.name.trim().slice(0, 50) : original.name,
+    description: typeof corrected.description === 'string' ? corrected.description.trim().slice(0, 4000) : original.description,
+    specifications: typeof corrected.specifications === 'string' ? corrected.specifications.trim().slice(0, 4000) : original.specifications
+  };
 }
