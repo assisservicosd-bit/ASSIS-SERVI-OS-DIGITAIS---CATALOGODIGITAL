@@ -318,3 +318,103 @@ footer .footer-contact-row #deliveryImage{animation:footerDeliveryRide 1.4s ease
 #identityForm[hidden],#identityThemePanel[hidden]{display:none!important}
 
 .theme-picker{margin:14px 0}.theme-picker-actions{display:flex;gap:8px;margin-top:7px}.theme-picker-actions button{padding:9px 13px;border:1px solid var(--line);border-radius:7px;min-height:42px}.theme-picker input[hidden]{display:none}
+
+.monthly-hero-frame{inset:3px;width:calc(100% - 6px);height:calc(100% - 6px)}
+.monthly-banner-fallback{position:relative;display:flex;align-items:center;justify-content:center;min-height:90px;margin:8px 0 16px;padding:20px 30px;text-align:center;font:700 16px var(--serif);color:var(--green);background-image:var(--monthly-banner);background-size:100% 100%;background-repeat:no-repeat}
+.monthly-banner-fallback[hidden],#specialFeatureRow:not([hidden]) + .monthly-banner-fallback{display:none!important}
+.special-feature.monthly-banner::after{background-size:100% 100%;inset:2px}
+
+/* Molduras nas bordas */
+.special-feature.monthly-banner::after{
+  background:none;border:24px solid transparent;
+  border-image-source:var(--monthly-banner);border-image-slice:20%;border-image-width:24px 30px;border-image-repeat:stretch;
+}
+.monthly-banner-fallback{background-image:none}
+.monthly-banner-fallback:not([hidden])::after{
+  content:"";position:absolute;inset:0;pointer-events:none;border:20px solid transparent;
+  border-image-source:var(--monthly-banner);border-image-slice:20%;border-image-width:20px 26px;border-image-repeat:stretch;
+}
+.monthly-cards .food-card{position:relative}
+.monthly-cards .food-card::after{
+  content:"";position:absolute;inset:0;pointer-events:none;z-index:2;border:12px solid transparent;
+  border-image-source:var(--monthly-cards);border-image-slice:20%;border-image-width:12px;border-image-repeat:stretch;
+}
+.theme-picker-actions{gap:10px;margin:8px 0 12px}
+.theme-gallery-button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:100px;padding:10px 18px;border:0;border-radius:9px;color:white;font:700 14px var(--sans);cursor:pointer;touch-action:manipulation}
+.theme-gallery-topo{background:#256b50}.theme-gallery-banner{background:#a54a28}.theme-gallery-cartoes{background:#405a9a}
+.theme-gallery-button:focus-visible{outline:3px solid var(--orange);outline-offset:3px}
+.theme-picker{padding:10px 0;border-bottom:1px solid var(--line)}
+@media(max-width:400px){.special-feature.monthly-banner::after{border-image-width:18px 22px}}
+
+/* Mantém cada moldura inteira na proporção original */
+.special-feature.monthly-banner{
+  aspect-ratio:var(--banner-ratio,4.5/1);height:auto!important;min-height:0!important;
+  grid-template-columns:minmax(0,1fr) 24%;padding:5% 8%;border:0;overflow:hidden;
+}
+.special-feature.monthly-banner::after{
+  inset:0;border:0;background:var(--monthly-banner) center / contain no-repeat;
+  border-image:none;pointer-events:none;
+}
+.special-feature.monthly-banner .special-feature-photo{max-height:100%;object-fit:contain}
+.special-feature.monthly-banner .special-feature-copy strong{font-size:clamp(11px,3.3vw,18px)}
+.special-feature.monthly-banner .special-feature-copy b{font-size:clamp(10px,2.6vw,14px)}
+.special-feature-row:has(.monthly-banner){display:block}
+.monthly-banner-fallback{
+  aspect-ratio:var(--banner-ratio,4.5/1);min-height:0;padding:5% 8%;
+}
+.monthly-banner-fallback:not([hidden])::after{
+  inset:0;border:0;border-image:none;background:var(--monthly-banner) center / contain no-repeat;
+}
+.monthly-cards .food-card{
+  aspect-ratio:var(--cards-ratio,1/1);display:grid;grid-template-rows:minmax(0,1fr) auto;min-height:0;
+}
+.monthly-cards .food-card .food-photo{
+  width:100%;height:100%;min-height:0;aspect-ratio:auto;object-fit:contain;
+}
+.monthly-cards .food-card::after{
+  inset:0;border:0;border-image:none;background:var(--monthly-cards) center / contain no-repeat;
+}
+
+/* Alinha a moldura ao conteúdo visível do PNG */
+.special-feature.monthly-banner{
+  width:100%;box-sizing:border-box;align-self:start;min-height:0!important;
+  grid-template-columns:minmax(0,1fr) 24%!important;
+  padding:3% 7%;background-size:cover;
+}
+.special-feature.monthly-banner::after,
+.monthly-banner-fallback:not([hidden])::after,
+.monthly-cards .food-card::after{
+  background-size:100% 100%;background-position:center;background-repeat:no-repeat;
+}
+.monthly-cards .food-card{
+  width:100%;box-sizing:border-box;align-self:start;overflow:hidden;
+}
+.monthly-cards .food-card .food-info{min-width:0}
+
+/* Foto contida na área interna do banner */
+.special-feature.monthly-banner .special-feature-photo{
+  width:100%;height:80%;max-height:80%;min-height:0;align-self:center;justify-self:center;
+  object-fit:contain;object-position:center;transform:translateY(-4%);
+}
+.special-feature.monthly-banner .special-feature-copy{align-self:center;transform-origin:center}
+
+
+.theme-save-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:14px}
+.remove-theme-button{min-height:44px;padding:10px 16px;border:1px solid #b64335;border-radius:9px;background:#fff0ed;color:#952c20;font:700 14px var(--sans);cursor:pointer;touch-action:manipulation}
+.remove-theme-button:disabled,.theme-save-actions button:disabled{opacity:.6;cursor:wait}
+
+.theme-gallery-cartoesinterno{background:#76519a}
+/* Moldura interna acompanha a janela e mantém seu conteúdo rolável */
+#foodDialog.monthly-detail-theme{
+  box-sizing:border-box;width:min(92vw,420px,calc(86dvh * var(--detail-aspect,1)));
+  height:auto;aspect-ratio:var(--detail-aspect,1);max-height:86dvh;
+  padding:4%;overflow:hidden;position:fixed;inset:0;margin:auto;
+}
+#foodDialog.monthly-detail-theme[open]{display:flex;flex-direction:column}
+#foodDialog.monthly-detail-theme::after{
+  content:"";position:absolute;inset:0;z-index:3;pointer-events:none;
+  background:var(--detail-theme) center / 100% 100% no-repeat;
+}
+#foodDialog.monthly-detail-theme .food-dialog-content{min-height:0;height:100%;overflow:auto;overscroll-behavior:contain}
+#foodDialog.monthly-detail-theme .close-button{z-index:4}
+#foodDialog.monthly-detail-theme .detail-image{object-fit:contain}

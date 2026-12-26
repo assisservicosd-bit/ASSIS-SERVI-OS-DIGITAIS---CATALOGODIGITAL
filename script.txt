@@ -580,7 +580,7 @@ function doGet(e) {
 
   if (!dishRaw && !configRaw) {
     return ContentService.createTextOutput(
-      JSON.stringify({ initialized: false, imageStorage: 'drive-v1', driveAccounts: 'v1', monthlyThemes: 'v1', whatsappCover: 'v1', githubCoverConfigured: githubCoverConfigured() })
+      JSON.stringify({ initialized: false, imageStorage: 'drive-v1', driveAccounts: 'v1', monthlyThemes: 'v3', whatsappCover: 'v1', githubCoverConfigured: githubCoverConfigured() })
     ).setMimeType(ContentService.MimeType.JSON);
   }
 
@@ -588,7 +588,7 @@ function doGet(e) {
     initialized: true,
     imageStorage: 'drive-v1',
     driveAccounts: 'v1',
-    monthlyThemes: 'v1',
+    monthlyThemes: 'v3',
     whatsappCover: 'v1',
     githubCoverConfigured: githubCoverConfigured(),
     dishes: dishRaw ? JSON.parse(dishRaw) : null,
@@ -800,7 +800,7 @@ function correctDishTextWithGemini(payload) {
   };
 }
 
-const THEME_MONTHS = ['janeiro','fevereiro','marco','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
+const THEME_MONTHS = ['dia-a-dia','janeiro','fevereiro','marco','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
 function themeFolder(month, create) {
   if (!THEME_MONTHS.includes(month)) throw new Error('Mes invalido.');
   const props = PropertiesService.getScriptProperties();
@@ -824,7 +824,7 @@ function themeFolder(month, create) {
 }
 function saveThemeImage(payload) {
   const slot = String(payload.slot || '');
-  if (!['topo','banner'].includes(slot)) throw new Error('Imagem de tema invalida.');
+  if (!['topo','banner','cartoes','cartoesinterno'].includes(slot)) throw new Error('Imagem de tema invalida.');
   const image = String(payload.image || '');
   const encoded = image.startsWith('data:image/png;base64,') ? image.slice(22) : '';
   if (!encoded || encoded.length > 12000000 || !/^[A-Za-z0-9+/=]+$/.test(encoded)) throw new Error('Envie um PNG de ate 8 MB.');
@@ -839,7 +839,7 @@ function saveThemeImage(payload) {
   return { status: 'ok', image: 'theme:' + payload.month + ':' + slot };
 }
 function readThemeImage(month, slot) {
-  if (!['topo','banner'].includes(slot)) throw new Error('Imagem invalida.');
+  if (!['topo','banner','cartoes','cartoesinterno'].includes(slot)) throw new Error('Imagem invalida.');
   const folder = themeFolder(month, false);
   if (!folder) throw new Error('Tema indisponivel.');
   const files = folder.getFilesByName(slot + '.png');
